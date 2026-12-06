@@ -1,0 +1,275 @@
+package com.plyg.airgallery
+
+import android.Manifest
+import android.app.Activity
+import android.content.ContentUris
+import android.content.pm.PackageManager
+import android.database.ContentObserver
+import android.graphics.Bitmap
+import android.net.Uri
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.provider.MediaStore
+import android.util.Size
+import java.io.File
+
+/**
+ * What the Rust side (app/src/android/) calls for Android's media: the library's rows, the permission, thumbnails.
+ * Text crosses as UTF-8 byte arrays (KompozR's way). The natives are `Java_com_plyg_airgallery_GalleryBridge_*`
+ * exports of libgallery.so.
+ */
+object GalleryBridge {
+    private lateinit var activity: Activity
+    private var observer: ContentObserver? = null
+    private var lastPermission = -1
+
+    fun init(activity: Activity) {
+        this.activity = activity
+        nativeInit(this)
+        observer?.let { activity.contentResolver.unregisterContentObserver(it) }
+        val handler = Handler(Looper.getMainLooper())
+        val o = object : ContentObserver(handler) {
+            override fun onChange(selfChange: Boolean, uri: Uri?) {
+                nativeMediaChanged()
+            }
+        }
+        // The whole media tree: the camera's new photo is announced under images/ (not under file/).
+        activity.contentResolver.registerContentObserver(Uri.parse("content://media"), true, o)
+        observer = o
+        lastPermission = permissionState()
+    }
+
+    /** Back in front: read the library again (what changed while away, a permission changed in the settings). */
+    fun resumed() {
+        if (!::activity.isInitialized) return
+        lastPermission = permissionState()
+        nativeMediaChanged()
+    }
+
+    fun permissionsResult() {
+        lastPermission = permissionState()
+        nativeMediaChanged()
+    }
+
+    fun activityResult(requestCode: Int, resultCode: Int) {
+        nativeRequestResult(requestCode, resultCode == Activity.RESULT_OK)
+    }
+
+    // ---- permission: 0 none, 1 the user's selected photos only, 2 all ----
+
+    fun permissionState(): Int {
+        val granted = { p: String -> activity.checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED }
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            if (granted(Manifest.permission.READ_MEDIA_IMAGES) && granted(Manifest.permission.READ_MEDIA_VIDEO)) return 2
+            if (android.os.Build.VERSION.SDK_INT >= 34 && granted(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)) return 1
+            return 0
+        }
+        return if (granted(Manifest.permission.READ_EXTERNAL_STORAGE)) 2 else 0
+    }
+
+    fun requestPermission() {
+        val prefs = activity.getSharedPreferences("gallery", android.content.Context.MODE_PRIVATE)
+        val main = if (android.os.Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_IMAGES
+            else Manifest.permission.READ_EXTERNAL_STORAGE
+        // Asked before and Android no longer shows its dialog (denied twice): the app's settings page.
+        if (prefs.getBoolean("asked", false) && !activity.shouldShowRequestPermissionRationale(main) && permissionState() == 0) {
+            val settings = android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.fromParts("package", activity.packageName, null))
+            activity.runOnUiThread { activity.startActivity(settings) }
+            return
+        }
+        prefs.edit().putBoolean("asked", true).apply()
+        val wanted = when {
+            android.os.Build.VERSION.SDK_INT >= 34 -> arrayOf(Manifest.permission.READ_MEDIA_IMAGES,
+                Manifest.permission.READ_MEDIA_VIDEO, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
+            android.os.Build.VERSION.SDK_INT >= 33 -> arrayOf(Manifest.permission.READ_MEDIA_IMAGES,
+                Manifest.permission.READ_MEDIA_VIDEO)
+            else -> arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+        }
+        activity.runOnUiThread { activity.requestPermissions(wanted, 1) }
+    }
+
+    // ---- the library ----
+
+    private fun clean(s: String?): String = (s ?: "").replace('\t', ' ').replace('\n', ' ').replace('\r', ' ')
+
+    /** Every image and video, one row each (gallery-index's rows.rs reads them). */
+    fun queryMedia(includeTrashed: Boolean): ByteArray {
+        val projection = arrayOf(
+            MediaStore.Files.FileColumns._ID, MediaStore.Files.FileColumns.DATA, MediaStore.Files.FileColumns.MIME_TYPE,
+            MediaStore.Files.FileColumns.MEDIA_TYPE, MediaStore.Files.FileColumns.DATE_TAKEN,
+            MediaStore.Files.FileColumns.DATE_MODIFIED, MediaStore.Files.FileColumns.WIDTH,
+            MediaStore.Files.FileColumns.HEIGHT, MediaStore.Files.FileColumns.SIZE, MediaStore.Files.FileColumns.DURATION,
+            MediaStore.Files.FileColumns.BUCKET_ID, MediaStore.Files.FileColumns.BUCKET_DISPLAY_NAME,
+            MediaStore.Files.FileColumns.IS_FAVORITE, MediaStore.Files.FileColumns.IS_TRASHED,
+            MediaStore.Files.FileColumns.DATE_EXPIRES,
+        )
+        val args = Bundle().apply {
+            putString(android.content.ContentResolver.QUERY_ARG_SQL_SELECTION,
+                "${MediaStore.Files.FileColumns.MEDIA_TYPE} IN (?, ?)")
+            putStringArray(android.content.ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, arrayOf(
+                MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE.toString(), MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO.toString()))
+            if (includeTrashed) putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_INCLUDE)
+        }
+        val out = StringBuilder()
+        try {
+            activity.contentResolver.query(MediaStore.Files.getContentUri("external"), projection, args, null)?.use { cur ->
+                while (cur.moveToNext()) {
+                    val video = cur.getInt(3) == MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO
+                    out.append(cur.getLong(0)).append('\t')
+                        .append(clean(cur.getString(1))).append('\t')
+                        .append(clean(cur.getString(2))).append('\t')
+                        .append(if (video) 'V' else 'I').append('\t')
+                        .append(cur.getLong(4)).append('\t')
+                        .append(cur.getLong(5) * 1000).append('\t')
+                        .append(cur.getInt(6)).append('\t')
+                        .append(cur.getInt(7)).append('\t')
+                        .append(cur.getLong(8)).append('\t')
+                        .append(cur.getLong(9)).append('\t')
+                        .append(cur.getLong(10)).append('\t')
+                        .append(clean(cur.getString(11))).append('\t')
+                        .append(cur.getInt(12)).append('\t')
+                        .append(cur.getInt(13)).append('\t')
+                        .append(cur.getLong(14) * 1000).append('\n')
+                }
+            }
+        } catch (e: SecurityException) {
+            // No permission: no rows.
+        }
+        return out.toString().toByteArray()
+    }
+
+    fun contentUri(id: Long, isVideo: Boolean): Uri = ContentUris.withAppendedId(
+        if (isVideo) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id)
+
+    /** The item's thumbnail (the system's, `size` pixels on its longer side) written as a JPEG to `outPath`. */
+    fun thumbnail(id: Long, isVideo: Boolean, size: Int, outPath: ByteArray): Boolean = try {
+        val bitmap = activity.contentResolver.loadThumbnail(contentUri(id, isVideo), Size(size, size), null)
+        val target = File(String(outPath))
+        val partial = File(target.path + ".part")
+        partial.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 85, it) }
+        bitmap.recycle()
+        partial.renameTo(target)
+    } catch (e: Exception) {
+        false
+    }
+
+    // ---- actions on a selection: rows "id\tI|V\n" (UTF-8) ----
+
+    private fun uris(rows: ByteArray): List<Uri> = String(rows).lineSequence().filter { it.isNotBlank() }.mapNotNull {
+        val f = it.split('\t')
+        f.getOrNull(0)?.toLongOrNull()?.let { id -> contentUri(id, f.getOrNull(1) == "V") }
+    }.toList()
+
+    fun share(rows: ByteArray) {
+        val list = uris(rows)
+        if (list.isEmpty()) return
+        val intent = if (list.size == 1) {
+            android.content.Intent(android.content.Intent.ACTION_SEND).putExtra(android.content.Intent.EXTRA_STREAM, list[0])
+        } else {
+            android.content.Intent(android.content.Intent.ACTION_SEND_MULTIPLE)
+                .putParcelableArrayListExtra(android.content.Intent.EXTRA_STREAM, ArrayList(list))
+        }
+        intent.type = activity.contentResolver.getType(list[0]) ?: "*/*"
+        if (list.size > 1) intent.type = "*/*"
+        intent.addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        activity.runOnUiThread { activity.startActivity(android.content.Intent.createChooser(intent, null)) }
+    }
+
+    /** The system's confirmation for a change to others' files; its answer comes back through nativeRequestResult. */
+    private fun confirm(request: android.app.PendingIntent, code: Int) {
+        activity.runOnUiThread {
+            try {
+                @Suppress("DEPRECATION")
+                activity.startIntentSenderForResult(request.intentSender, code, null, 0, 0, 0)
+            } catch (e: Exception) {
+                nativeRequestResult(code, false)
+            }
+        }
+    }
+
+    fun setFavorite(rows: ByteArray, favorite: Boolean) {
+        val list = uris(rows)
+        if (list.isNotEmpty()) confirm(MediaStore.createFavoriteRequest(activity.contentResolver, list, favorite), 101)
+    }
+
+    fun trash(rows: ByteArray, toTrash: Boolean) {
+        val list = uris(rows)
+        if (list.isNotEmpty()) confirm(MediaStore.createTrashRequest(activity.contentResolver, list, toTrash), 102)
+    }
+
+    fun deleteForever(rows: ByteArray) {
+        val list = uris(rows)
+        if (list.isNotEmpty()) confirm(MediaStore.createDeleteRequest(activity.contentResolver, list), 103)
+    }
+
+    /** The item in another app (a video in the system's player, until Plan 2's own). */
+    fun viewExternal(id: Long, isVideo: Boolean) = viewElsewhere(contentUri(id, isVideo), if (isVideo) "video/*" else "image/*")
+
+    /** `uri` in another app, never this one (it may be the default for photos and videos). */
+    private fun viewElsewhere(uri: Uri, mime: String) {
+        val intent = android.content.Intent(android.content.Intent.ACTION_VIEW)
+            .setDataAndType(uri, mime)
+            .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        val chooser = android.content.Intent.createChooser(intent, null).putExtra(
+            android.content.Intent.EXTRA_EXCLUDE_COMPONENTS,
+            arrayOf(android.content.ComponentName(activity, MainActivity::class.java)))
+        activity.runOnUiThread {
+            try { activity.startActivity(chooser) } catch (e: android.content.ActivityNotFoundException) { }
+        }
+    }
+
+    // ---- opened from another app (ACTION_VIEW) ----
+
+    private var openedUri: Uri? = null
+
+    /**
+     * A photo or video another app asked this one to show. One of the library's (MediaStore's, readable): the viewer
+     * on it. Else a photo is copied into the cache and shown alone; a video goes on to a player (until Plan 2's own).
+     */
+    fun handleIntent(intent: android.content.Intent?) {
+        if (intent?.action != android.content.Intent.ACTION_VIEW) return
+        val uri = intent.data ?: return
+        val mime = intent.type ?: activity.contentResolver.getType(uri) ?: ""
+        val video = mime.startsWith("video/")
+        if (uri.authority == MediaStore.AUTHORITY && permissionState() == 2) {
+            uri.lastPathSegment?.toLongOrNull()?.let { nativeOpenMedia(it); return }
+        }
+        if (video) { viewElsewhere(uri, mime); return }
+        openedUri = uri
+        Thread({
+            val name = clean(queryName(uri) ?: "photo")
+            val dir = File(activity.cacheDir, "opened").apply { deleteRecursively(); mkdirs() }
+            val out = File(dir, name)
+            val ok = try {
+                activity.contentResolver.openInputStream(uri)?.use { input -> out.outputStream().use { input.copyTo(it) } } != null
+            } catch (e: Exception) { false }
+            if (ok) activity.runOnUiThread { nativeOpenFile(out.absolutePath.toByteArray(), mime.toByteArray()) }
+        }, "gallery-open").start()
+    }
+
+    private fun queryName(uri: Uri): String? = try {
+        activity.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
+            ?.use { if (it.moveToFirst()) it.getString(0) else null }
+    } catch (e: Exception) { null } ?: uri.lastPathSegment
+
+    /** Shares the photo opened from another app (its own uri). */
+    fun shareOpened() {
+        val uri = openedUri ?: return
+        val intent = android.content.Intent(android.content.Intent.ACTION_SEND)
+            .putExtra(android.content.Intent.EXTRA_STREAM, uri)
+            .setType(activity.contentResolver.getType(uri) ?: "image/*")
+            .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        activity.runOnUiThread { activity.startActivity(android.content.Intent.createChooser(intent, null)) }
+    }
+
+    /** The app's cache folder (the thumbnails' cache goes in it). */
+    fun cacheDir(): ByteArray = activity.cacheDir.absolutePath.toByteArray()
+
+    @JvmStatic private external fun nativeInit(bridge: GalleryBridge)
+    @JvmStatic private external fun nativeMediaChanged()
+    @JvmStatic private external fun nativeRequestResult(requestCode: Int, ok: Boolean)
+    @JvmStatic private external fun nativeOpenMedia(id: Long)
+    @JvmStatic private external fun nativeOpenFile(path: ByteArray, mime: ByteArray)
+}

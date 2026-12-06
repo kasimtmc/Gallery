@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Gallery</string>
+    <string name="tab_photos">Fotoğraflar</string>
+    <string name="tab_albums">Albümler</string>
+    <string name="permission_title">Fotoğraf ve videolarını gör</string>
+    <string name="permission_body">Gallery bu telefondaki fotoğraf ve videoları gösterir. Hiçbir şey cihazından çıkmaz.</string>
+    <string name="permission_allow">Erişime izin ver</string>
+    <string name="permission_partial">Gallery yalnızca seçtiğin fotoğrafları görüyor.</string>
+    <string name="permission_partial_action">Tümüne izin ver</string>
+    <string name="empty_library">Henüz fotoğraf ya da video yok</string>
+    <plurals name="item_count">
+        <item quantity="one">%1$d öğe</item>
+        <item quantity="other">%1$d öğe</item>
+    </plurals>
+    <string name="today">Bugün</string>
+    <string name="yesterday">Dün</string>
+    <string-array name="months">
+        <item>Ocak</item><item>Şubat</item><item>Mart</item><item>Nisan</item><item>Mayıs</item><item>Haziran</item>
+        <item>Temmuz</item><item>Ağustos</item><item>Eylül</item><item>Ekim</item><item>Kasım</item><item>Aralık</item>
+    </string-array>
+    <string-array name="weekdays">
+        <item>Pazartesi</item><item>Salı</item><item>Çarşamba</item><item>Perşembe</item><item>Cuma</item><item>Cumartesi</item><item>Pazar</item>
+    </string-array>
+    <string name="day_header">%1$d %2$s %3$s</string>
+    <string name="day_header_year">%1$d %2$s %4$d</string>
+    <string name="month_header">%1$s %2$d</string>
+    <string name="favorites">Favoriler</string>
+    <string name="videos">Videolar</string>
+    <string name="trash">Çöp kutusu</string>
+    <string name="airlink_album">AirLink</string>
+    <string name="back">Geri</string>
+    <string name="empty_album">Burada bir şey yok</string>
+    <string name="info">Ayrıntılar</string>
+    <string name="play">Oynat</string>
+    <string name="info_file">Dosya</string>
+    <string name="info_resolution">%1$d × %2$d</string>
+    <string name="info_camera">Kamera</string>
+    <string name="info_location">Konum</string>
+    <string name="info_album">Albüm</string>
+    <string name="couldnt_open">Bu dosya gösterilemiyor</string>
+    <string name="share">Paylaş</string>
+    <string name="favorite">Favori</string>
+    <string name="unfavorite">Favorilerden çıkar</string>
+    <string name="delete">Sil</string>
+    <string name="restore">Geri al</string>
+    <string name="delete_forever">Kalıcı sil</string>
+    <string name="empty_trash">Çöp kutusunu boşalt</string>
+    <string name="select_close">Seçimi kapat</string>
+    <plurals name="selected_count">
+        <item quantity="one">%1$d seçildi</item>
+        <item quantity="other">%1$d seçildi</item>
+    </plurals>
+    <plurals name="days_left">
+        <item quantity="one">%1$d gün</item>
+        <item quantity="other">%1$d gün</item>
+    </plurals>
+</resources>

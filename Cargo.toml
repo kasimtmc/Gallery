@@ -1,0 +1,26 @@
+# Gallery: plyGround's gallery (Android first, then Linux and Windows). The app (app/) and its crates (crates/).
+[workspace]
+resolver = "3"
+members = ["app", "crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[workspace.dependencies]
+kompoz = { path = "/mnt/Data/Projects/KompozR/crates/kompoz" }
+kompoz-platform = { path = "/mnt/Data/Projects/KompozR/crates/kompoz-platform", default-features = false }
+
+# Android's library (cargo-ndk's build, `android/`): optimized as a release build, its line tables kept for the
+# backtraces a panic logs.
+[profile.android]
+inherits = "release"
+debug = "line-tables-only"
+
+# The dependencies optimized in development builds too (image decoding is very slow unoptimized), without debug
+# info (KompozR's crates are many: the disk fills).
+[profile.dev.package."*"]
+opt-level = 2
+debug = false

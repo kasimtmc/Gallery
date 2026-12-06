@@ -1,0 +1,119 @@
+//! Thumbnails as the UI asks for them: from the disk cache when made, else made by the thumbnails' own workers (the
+//! platform's thumbnail written into the cache), the cell drawn again when it is in. The workers take the newest
+//! request first (what the user stopped on after a fling) and skip those whose cell has left the screen.
+
+use crate::platform::bridge;
+use gallery_index::{MediaItem, ThumbCache, thumb_key};
+use kompoz::prelude::*;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
+
+/// The thumbnails' workers.
+const WORKERS: usize = 3;
+
+struct Job {
+    item: MediaItem,
+    size: u32,
+    /// Set when the cell leaves the screen: the job is skipped.
+    cancelled: Arc<AtomicBool>,
+    done: MutableState<ThumbState>,
+}
+
+struct Queue {
+    jobs: Mutex<Vec<Job>>,
+    ready: Condvar,
+}
+
+fn queue() -> &'static Queue {
+    static QUEUE: OnceLock<&'static Queue> = OnceLock::new();
+    QUEUE.get_or_init(|| {
+        let q: &'static Queue = Box::leak(Box::new(Queue { jobs: Mutex::new(Vec::new()), ready: Condvar::new() }));
+        for n in 0..WORKERS {
+            std::thread::Builder::new()
+                .name(format!("gallery-thumbs-{n}"))
+                .spawn(move || {
+                    loop {
+                        let job = {
+                            let mut jobs = q.jobs.lock().unwrap();
+                            loop {
+                                // Newest first; what left the screen is dropped.
+                                jobs.retain(|j| !j.cancelled.load(Ordering::Relaxed));
+                                if let Some(job) = jobs.pop() {
+                                    break job;
+                                }
+                                jobs = q.ready.wait(jobs).unwrap();
+                            }
+                        };
+                        let state = load(&job.item, job.size);
+                        if !job.cancelled.load(Ordering::Relaxed) {
+                            job.done.set(state);
+                        }
+                    }
+                })
+                .expect("thumbnail worker");
+        }
+        q
+    })
+}
+
+fn request(job: Job) {
+    let q = queue();
+    q.jobs.lock().unwrap().push(job);
+    q.ready.notify_one();
+}
+
+/// The cache's cap: 500 MB.
+const CAP_BYTES: u64 = 500 << 20;
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum ThumbState {
+    Pending,
+    Ready(PathBuf),
+    Failed,
+}
+
+pub fn cache() -> &'static ThumbCache {
+    static CACHE: OnceLock<ThumbCache> = OnceLock::new();
+    CACHE.get_or_init(|| ThumbCache::new(bridge().cache_dir().join("thumbs"), CAP_BYTES))
+}
+
+/// On a worker: the thumbnail, made if it isn't yet.
+fn load(item: &MediaItem, size: u32) -> ThumbState {
+    let c = cache();
+    let key = thumb_key(item.id, item.modified_ms, size);
+    if let Some(path) = c.ready(&key) {
+        return ThumbState::Ready(path);
+    }
+    if c.is_failed(&key) {
+        return ThumbState::Failed;
+    }
+    let path = c.path_for(&key);
+    if bridge().thumbnail(item, size, &path) {
+        ThumbState::Ready(path)
+    } else {
+        c.mark_failed(&key);
+        ThumbState::Failed
+    }
+}
+
+/// Keeps the cache within its cap (once, at start, on a worker).
+pub fn trim_cache() {
+    std::thread::spawn(|| cache().evict_to_cap());
+}
+
+#[kompozable]
+pub fn remember_thumbnail(item: MediaItem, size: u32) -> ThumbState {
+    let key = thumb_key(item.id, item.modified_ms, size);
+    let state = remember_keyed(key.clone(), || {
+        mutable_state_of(cache().ready(&key).map_or(ThumbState::Pending, ThumbState::Ready))
+    });
+    DisposableEffect(key.clone(), || {
+        let cancelled = Arc::new(AtomicBool::new(false));
+        if state.get() == ThumbState::Pending {
+            request(Job { item: item.clone(), size, cancelled: cancelled.clone(), done: state.clone() });
+        }
+        on_dispose(move || cancelled.store(true, Ordering::Relaxed))
+    });
+    state.get()
+}

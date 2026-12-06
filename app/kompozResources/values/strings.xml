@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Gallery</string>
+    <string name="tab_photos">Photos</string>
+    <string name="tab_albums">Albums</string>
+    <string name="permission_title">See your photos and videos</string>
+    <string name="permission_body">Gallery shows the photos and videos on this phone. Nothing leaves your device.</string>
+    <string name="permission_allow">Allow access</string>
+    <string name="permission_partial">Gallery sees only the photos you picked.</string>
+    <string name="permission_partial_action">Allow all</string>
+    <string name="empty_library">No photos or videos yet</string>
+    <plurals name="item_count">
+        <item quantity="one">%1$d item</item>
+        <item quantity="other">%1$d items</item>
+    </plurals>
+    <string name="today">Today</string>
+    <string name="yesterday">Yesterday</string>
+    <string-array name="months">
+        <item>January</item><item>February</item><item>March</item><item>April</item><item>May</item><item>June</item>
+        <item>July</item><item>August</item><item>September</item><item>October</item><item>November</item><item>December</item>
+    </string-array>
+    <string-array name="weekdays">
+        <item>Monday</item><item>Tuesday</item><item>Wednesday</item><item>Thursday</item><item>Friday</item><item>Saturday</item><item>Sunday</item>
+    </string-array>
+    <!-- day, month name, weekday; the same with the year -->
+    <string name="day_header">%2$s %1$d, %3$s</string>
+    <string name="day_header_year">%2$s %1$d, %4$d</string>
+    <string name="month_header">%1$s %2$d</string>
+    <string name="favorites">Favorites</string>
+    <string name="videos">Videos</string>
+    <string name="trash">Trash</string>
+    <string name="airlink_album">AirLink</string>
+    <string name="back">Back</string>
+    <string name="empty_album">Nothing here</string>
+    <string name="info">Details</string>
+    <string name="play">Play</string>
+    <string name="info_file">File</string>
+    <string name="info_resolution">%1$d × %2$d</string>
+    <string name="info_camera">Camera</string>
+    <string name="info_location">Location</string>
+    <string name="info_album">Album</string>
+    <string name="couldnt_open">This file can\'t be shown</string>
+    <string name="share">Share</string>
+    <string name="favorite">Favorite</string>
+    <string name="unfavorite">Remove from favorites</string>
+    <string name="delete">Delete</string>
+    <string name="restore">Restore</string>
+    <string name="delete_forever">Delete forever</string>
+    <string name="empty_trash">Empty trash</string>
+    <string name="select_close">Cancel selection</string>
+    <plurals name="selected_count">
+        <item quantity="one">%1$d selected</item>
+        <item quantity="other">%1$d selected</item>
+    </plurals>
+    <plurals name="days_left">
+        <item quantity="one">%1$d day</item>
+        <item quantity="other">%1$d days</item>
+    </plurals>
+</resources>

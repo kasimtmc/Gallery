@@ -1,0 +1,77 @@
+//! A grid of the library's items a filter takes, by day (by month at the densest), newest first: the photos'
+//! screen (all of them), an album's, the favorites', the videos', the trash's.
+
+use crate::state::Library;
+use crate::ui::filter::Filter;
+use crate::ui::grid::MediaGrid;
+use crate::ui::labels::local_offset;
+use crate::ui::actions::SelectionBar;
+use gallery_index::{GridEntry, MediaItem, Selection, day_entries, group_by_day_where, group_by_month_where, month_entries, shows_months};
+use kompoz::prelude::*;
+use std::rc::Rc;
+use std::sync::Arc;
+
+/// Opens the viewer: the order it pages through (indices into the library's items) and where it starts.
+pub type OnOpen = Rc<dyn Fn(Rc<[usize]>, usize)>;
+
+#[kompozable]
+pub fn FilteredGrid(library: Library, filter: Filter, columns: MutableState<u32>, on_open: OnOpen) {
+    let items = library.items.clone();
+    let months = shows_months(columns.get());
+    let key = (Arc::as_ptr(&items) as *const u8 as usize, months, filter);
+    let entries = remember_keyed(key, || {
+        let offset = local_offset();
+        let keep = move |i: &gallery_index::MediaItem| filter.keeps(i);
+        Rc::new(if months {
+            month_entries(&group_by_month_where(&items, offset, keep))
+        } else {
+            day_entries(&group_by_day_where(&items, offset, keep))
+        })
+    });
+    // The order the viewer pages through: the grid's items, top to bottom.
+    let order: Rc<[usize]> = remember_keyed(key, || {
+        entries.iter().filter_map(|e| if let GridEntry::Item(i) = e { Some(*i) } else { None }).collect()
+    });
+    // A selection is the grid's own; what disappeared from the library leaves it.
+    let selection = remember(|| mutable_state_of(Selection::default()));
+    LaunchedEffect(key, async {
+        let ids: Vec<i64> = order.iter().map(|&i| items[i].id).collect();
+        let mut s = selection.get();
+        s.retain(&ids);
+        if s != selection.get() {
+            selection.set(s);
+        }
+    });
+    BackHandler(enabled = selection.get().is_active(), on_back = || selection.set(Selection::default()));
+    if order.is_empty() {
+        Box(
+            modifier = Modifier.fill_max_size(),
+            content_alignment = Alignment::Center,
+            content = || Text(string_resource(crate::Res::string::empty_album())),
+        );
+        return;
+    }
+    let open = Rc::new(move |x: usize| {
+        let at = order.iter().position(|&i| i == x).unwrap_or(0);
+        on_open(order.clone(), at)
+    });
+    let selected: Vec<MediaItem> = {
+        let s = selection.get();
+        if s.is_active() { items.iter().filter(|i| s.contains(i.id)).cloned().collect() } else { Vec::new() }
+    };
+    Box(
+        modifier = Modifier.fill_max_size(),
+        content = move || {
+            MediaGrid(items.clone(), entries.clone(), columns.clone(), selection.clone(), open.clone());
+            if !selected.is_empty() {
+                let sel = selection.clone();
+                SelectionBar(
+                    selected.clone(),
+                    filter == Filter::Trash,
+                    Rc::new(move || sel.set(Selection::default())),
+                    modifier = Modifier.align(Alignment::BottomCenter),
+                );
+            }
+        },
+    );
+}

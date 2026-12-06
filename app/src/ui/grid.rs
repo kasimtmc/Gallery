@@ -1,0 +1,244 @@
+//! The media grid: headers over the whole line, square cells of thumbnails; the photos' screen, an album's and the
+//! trash's show it. A pinch changes its density.
+
+use crate::thumbs::{ThumbState, remember_thumbnail};
+use crate::ui::labels::header_text;
+use gallery_index::{GridEntry, MediaItem, MediaKind, Selection, next_columns};
+use kompoz::prelude::*;
+use kompoz::ui::input::{PointerInputChange, PointerInputScope};
+use std::rc::Rc;
+use std::sync::Arc;
+
+/// The thumbnails' size: 256 px, 512 for the two biggest densities.
+fn thumb_size(columns: u32) -> u32 {
+    if columns <= 3 { 512 } else { 256 }
+}
+
+/// The item under `at` (the grid's own coordinates), from what the grid laid out.
+fn item_at(state: &LazyGridState, entries: &[GridEntry], items: &[MediaItem], at: Offset) -> Option<i64> {
+    state.layout_info().visible_items_info().into_iter().find_map(|info| {
+        let (o, z) = (info.offset(), info.size());
+        let inside = at.x >= o.x as f32 && at.x < (o.x + z.width) as f32 && at.y >= o.y as f32 && at.y < (o.y + z.height) as f32;
+        match (inside, entries.get(info.index() as usize)) {
+            (true, Some(GridEntry::Item(x))) => Some(items[*x].id),
+            _ => None,
+        }
+    })
+}
+
+/// The ids of the items under the header at `at` (up to the next header).
+fn section_ids(entries: &[GridEntry], items: &[MediaItem], at: usize) -> Vec<i64> {
+    entries[at + 1..]
+        .iter()
+        .map_while(|e| if let GridEntry::Item(x) = e { Some(items[*x].id) } else { None })
+        .collect()
+}
+
+#[kompozable]
+pub fn MediaGrid(
+    items: Arc<[MediaItem]>,
+    entries: Rc<Vec<GridEntry>>,
+    columns: MutableState<u32>,
+    selection: MutableState<Selection>,
+    on_open: Rc<dyn Fn(usize)>,
+) {
+    let grid = remember_lazy_grid_state();
+    // While a drag selects, the grid doesn't scroll (its scroll would take the drag).
+    let dragging = remember(|| mutable_state_of(false));
+    // A long press starts a selection, a drag after it selects the run under the finger.
+    let order: Rc<Vec<i64>> = remember_keyed(Rc::as_ptr(&entries) as usize, || {
+        Rc::new(entries.iter().filter_map(|e| if let GridEntry::Item(x) = e { Some(items[*x].id) } else { None }).collect())
+    });
+    let drag_select = {
+        let (grid, entries, items, order, selection) = (grid.clone(), entries.clone(), items.clone(), order.clone(), selection.clone());
+        let dragging = dragging.clone();
+        move |s: PointerInputScope| {
+            let (g1, g2, e1, e2, i1, i2, sel1, sel2) = (
+                grid.clone(), grid.clone(), entries.clone(), entries.clone(), items.clone(), items.clone(),
+                selection.clone(), selection.clone(),
+            );
+            let order = order.clone();
+            let (dr1, dr2, dr3) = (dragging.clone(), dragging.clone(), dragging.clone());
+            async move {
+                s.detect_drag_gestures_after_long_press(move |change: &PointerInputChange, _| {
+                    if let Some(id) = item_at(&g1, &e1, &i1, change.position()) {
+                        let mut sel = sel1.get();
+                        sel.range_to(id, &order);
+                        sel1.set(sel);
+                    }
+                })
+                .on_drag_cancel(move || dr1.set(false))
+                .on_drag_end(move || dr2.set(false))
+                .on_drag_start(move |at| {
+                    dr3.set(true);
+                    if let Some(id) = item_at(&g2, &e2, &i2, at) {
+                        let mut sel = sel2.get();
+                        if sel.contains(id) { sel.start_drag(id) } else { sel.start(id) }
+                        sel2.set(sel);
+                    }
+                })
+                .await
+            }
+        }
+    };
+    // A pinch's zoom gathered until it is enough for one step (×1.25 or ×0.8).
+    let gathered = remember(|| mutable_state_of(1.0f32));
+    let (g, cols) = (gathered.clone(), columns.clone());
+    let pinch = remember_transformable_state(move |_, zoom, _, _| {
+        let (gathered, columns) = (&g, &cols);
+        let z = gathered.get() * zoom;
+        if z > 1.25 || z < 0.8 {
+            columns.set(next_columns(columns.get(), z > 1.0));
+            gathered.set(1.0);
+        } else {
+            gathered.set(z);
+        }
+    });
+    let n = columns.get();
+    let count = entries.len() as i32;
+    let size = thumb_size(n);
+    LazyVerticalGrid(
+        columns = GridCells::Fixed(n as i32),
+        state = Some(grid.clone()),
+        user_scroll_enabled = !dragging.get(),
+        modifier = Modifier
+            .fill_max_size()
+            .transformable_with_can_pan(pinch, |_| false)
+            .pointer_input(Rc::as_ptr(&entries) as usize, drag_select),
+        horizontal_arrangement = Arrangement::spaced_by(2.dp()),
+        vertical_arrangement = Some(Arrangement::spaced_by(2.dp())),
+        content = move |this: &mut LazyGridScope| {
+            let (keys, spans, types, cells) = (entries.clone(), entries.clone(), entries.clone(), entries.clone());
+            let (items_k, items_c, on_open, selection) = (items.clone(), items.clone(), on_open.clone(), selection.clone());
+            this.items(
+                count,
+                key = Some(Rc::new(move |i: i32| match keys[i as usize] {
+                    GridEntry::Item(x) => LazyKey::from(items_k[x].id),
+                    GridEntry::Day(d) => LazyKey::from(format!("d{d}")),
+                    GridEntry::Month(y, m) => LazyKey::from(format!("m{y}-{m}")),
+                })),
+                span = Some(Rc::new(move |scope: &LazyGridItemSpanScope, i: i32| match spans[i as usize] {
+                    GridEntry::Item(_) => GridItemSpan(1),
+                    _ => GridItemSpan(scope.max_line_span()),
+                })),
+                content_type = Some(Rc::new(move |i: i32| {
+                    Some(SlotKey::new(if matches!(types[i as usize], GridEntry::Item(_)) { "cell" } else { "header" }))
+                })),
+                item_content = move |i: i32| match cells[i as usize] {
+                    GridEntry::Item(x) => {
+                        let (open, sel) = (on_open.clone(), selection.clone());
+                        let id = items_c[x].id;
+                        let selecting = selection.get().is_active();
+                        GridCell(
+                            items_c[x].clone(),
+                            size,
+                            selecting,
+                            selection.get().contains(id),
+                            Rc::new(move || {
+                                if sel.get().is_active() {
+                                    let mut s = sel.get();
+                                    s.toggle(id);
+                                    sel.set(s);
+                                } else {
+                                    open(x)
+                                }
+                            }),
+                        );
+                    }
+                    entry => {
+                        let ids = section_ids(&cells, &items_c, i as usize);
+                        let sel = selection.clone();
+                        let selecting = selection.get().is_active();
+                        Text(
+                            header_text(entry),
+                            style = MaterialTheme::typography().title_small,
+                            modifier = Modifier
+                                .fill_max_width()
+                                .clickable(enabled = selecting, on_click = move || {
+                                    let mut s = sel.get();
+                                    s.toggle_all(&ids);
+                                    sel.set(s);
+                                })
+                                .padding_hv(12.dp(), 14.dp()),
+                        );
+                    }
+                },
+            );
+        },
+    );
+}
+
+#[kompozable]
+fn GridCell(item: MediaItem, size: u32, selecting: bool, selected: bool, on_click: Rc<dyn Fn()>) {
+    let thumb = remember_thumbnail(item.clone(), size);
+    let video = item.kind == MediaKind::Video;
+    let favorite = item.favorite;
+    let duration = item.duration_ms;
+    let days_left = (item.trashed && item.expires_ms > 0)
+        .then(|| ((item.expires_ms - chrono::Utc::now().timestamp_millis()).max(0) / 86_400_000) as i32);
+    Box(
+        modifier = Modifier
+            .aspect_ratio(1.0)
+            .background(MaterialTheme::color_scheme().surface_container_high)
+            .clickable(on_click = move || on_click()),
+        content = move || {
+            match thumb.clone() {
+                ThumbState::Ready(path) => AsyncImage(
+                    path.to_string_lossy().to_string(),
+                    None,
+                    modifier = Modifier.fill_max_size(),
+                    content_scale = ContentScale::Crop,
+                ),
+                ThumbState::Failed => Box(
+                    modifier = Modifier.fill_max_size(),
+                    content_alignment = Alignment::Center,
+                    content = || {
+                        VectorIcon(
+                            Icons::Filled::BrokenImage(),
+                            None,
+                            tint = MaterialTheme::color_scheme().on_surface_variant,
+                        )
+                    },
+                ),
+                ThumbState::Pending => {}
+            }
+            if video {
+                Text(
+                    crate::ui::labels::duration_text(duration),
+                    color = Color::White,
+                    style = MaterialTheme::typography().label_small,
+                    modifier = Modifier.align(Alignment::TopEnd).padding(4.dp()),
+                );
+            }
+            if let Some(days) = days_left {
+                Text(
+                    plural_string_resource_formatted(crate::Res::plurals::days_left(), days, &[&days]),
+                    color = Color::White,
+                    style = MaterialTheme::typography().label_small,
+                    modifier = Modifier.align(Alignment::BottomEnd).padding(4.dp()),
+                );
+            }
+            if selecting {
+                Box(
+                    modifier = Modifier
+                        .fill_max_size()
+                        .background(if selected { Color::Black.copy(alpha = 0.3) } else { Color::Transparent }),
+                );
+                VectorIcon(
+                    if selected { Icons::Filled::CheckCircle() } else { Icons::Outlined::Circle() },
+                    None,
+                    tint = if selected { MaterialTheme::color_scheme().primary } else { Color::White },
+                    modifier = Modifier.align(Alignment::TopStart).padding(6.dp()).size(22.dp()),
+                );
+            }
+            if favorite {
+                VectorIcon(
+                    Icons::Filled::Favorite(),
+                    None,
+                    tint = Color::White,
+                    modifier = Modifier.align(Alignment::BottomStart).padding(4.dp()).size(16.dp()),
+                );
+            }
+        },
+    );
+}

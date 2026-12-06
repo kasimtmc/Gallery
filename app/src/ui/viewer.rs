@@ -1,0 +1,208 @@
+//! The viewer: the items of the grid it was opened from, one page each; photos zoom (pinch, double tap), videos
+//! open in a player (the system's until Plan 2's). A tap hides and shows the bars. When the library changes under
+//! it (a delete), it stays on the same item, or the next one; it closes when none is left.
+
+use crate::Res;
+use crate::platform::bridge;
+use crate::state::Library;
+use crate::thumbs::{ThumbState, remember_thumbnail};
+use crate::ui::info_sheet::InfoSheet;
+use crate::ui::labels::header_text;
+use gallery_index::{GridEntry, MediaItem, MediaKind, viewer_index_after_removal};
+use kompoz::prelude::*;
+use kompoz::coil::StateListener;
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::sync::Arc;
+
+#[kompozable]
+pub fn Viewer(library: Library, ids: Arc<[i64]>, start: usize, on_close: Rc<dyn Fn()>) {
+    // (keyed: another app may open something else while the viewer is up)
+    let opened = (Arc::as_ptr(&ids) as *const u8 as usize, start);
+    let shown = remember_keyed(opened, || mutable_state_of(ids.clone()));
+    let pager = remember_pager_state(initial_page = start as i32, page_count = || shown.get().len() as i32);
+    LaunchedEffect(opened, async {
+        if pager.current_page() != start as i32 {
+            pager.request_scroll_to_page(start as i32);
+        }
+    });
+    let bars = remember(|| mutable_state_of(true));
+    let info = remember(|| mutable_state_of(false));
+    let close_back = on_close.clone();
+    BackHandler(on_back = move || close_back());
+    // The viewer pages through what it was opened on: the trash's items if opened in the trash, else the others; an
+    // item that leaves that (deleted, trashed, restored) is gone from it.
+    let in_trash = remember_keyed(opened, || {
+        ids.first().and_then(|id| library.items.iter().find(|i| i.id == *id)).is_some_and(|i| i.trashed)
+    });
+    let by_id: Rc<HashMap<i64, usize>> = remember_keyed((Arc::as_ptr(&library.items) as *const u8 as usize, in_trash), || {
+        Rc::new(library.items.iter().enumerate().filter(|(_, i)| i.trashed == in_trash).map(|(x, i)| (i.id, x)).collect())
+    });
+    // The library changed: keep to the same item, or the next; close if nothing is left.
+    let close = on_close.clone();
+    LaunchedEffect(Arc::as_ptr(&library.items) as *const u8 as usize, async {
+        if !library.loaded {
+            return; // (opened from another app before the library's first read)
+        }
+        let old = shown.get();
+        let new: Vec<i64> = old.iter().copied().filter(|id| by_id.contains_key(id)).collect();
+        if new.len() != old.len() {
+            match viewer_index_after_removal(&old, &new, pager.current_page() as usize) {
+                None => close(),
+                Some(at) => {
+                    shown.set(Arc::from(new));
+                    pager.request_scroll_to_page(at as i32);
+                }
+            }
+        }
+    });
+    let current: Option<MediaItem> =
+        shown.get().get(pager.current_page() as usize).and_then(|id| by_id.get(id)).map(|&x| library.items[x].clone());
+    Box(
+        modifier = Modifier.fill_max_size().background(Color::Black),
+        content = move || {
+            let (by_id, items) = (by_id.clone(), library.items.clone());
+            HorizontalPager(
+                pager.clone(),
+                modifier = Modifier.fill_max_size(),
+                page_spacing = 8.dp(),
+                key = Some(Rc::new({
+                    let shown = shown.clone();
+                    move |p: i32| LazyKey::from(shown.get()[p as usize])
+                })),
+                page_content = move |p: i32| {
+                    let id = shown.get()[p as usize];
+                    let Some(&x) = by_id.get(&id) else { return };
+                    let toggle = {
+                        let bars = bars.clone();
+                        Rc::new(move || bars.set(!bars.get())) as Rc<dyn Fn()>
+                    };
+                    match items[x].kind {
+                        MediaKind::Image => PhotoPage(items[x].clone(), toggle),
+                        MediaKind::Video => VideoPage(items[x].clone(), toggle),
+                    }
+                },
+            );
+            if bars.get() {
+                let (close, info, current) = (on_close.clone(), info.clone(), current.clone());
+                TopBar(current, close, Rc::new(move || info.set(true)));
+            }
+            if bars.get()
+                && let Some(item) = current.clone()
+            {
+                crate::ui::actions::ViewerBar(item, modifier = Modifier.align(Alignment::BottomCenter));
+            }
+            if info.get()
+                && let Some(item) = current.clone()
+            {
+                let info = info.clone();
+                InfoSheet(item, Rc::new(move || info.set(false)));
+            }
+        },
+    );
+}
+
+#[kompozable]
+fn TopBar(item: Option<MediaItem>, on_back: Rc<dyn Fn()>, on_info: Rc<dyn Fn()>) {
+    let title = match &item {
+        Some(i) => header_text(GridEntry::Day(
+            chrono::DateTime::from_timestamp_millis(i.sort_time_ms())
+                .unwrap_or_default()
+                .with_timezone(&crate::ui::labels::local_offset())
+                .date_naive(),
+        )),
+        None => String::new(),
+    };
+    Row(
+        modifier = Modifier
+            .fill_max_width()
+            .background(Color::Black.copy(alpha = 0.4))
+            .window_insets_padding(WindowInsets::status_bars())
+            .padding_hv(4.dp(), 4.dp()),
+        vertical_alignment = Alignment::CenterVertically,
+        content = move || {
+            let back = on_back.clone();
+            IconButton(
+                on_click = move || back(),
+                content = || {
+                    VectorIcon(
+                        Icons::AutoMirrored::Filled::ArrowBack(),
+                        Some(string_resource(Res::string::back())),
+                        tint = Color::White,
+                    )
+                },
+            );
+            Text(title.clone(), color = Color::White, modifier = Modifier.weight(1.0));
+            let info = on_info.clone();
+            IconButton(
+                on_click = move || info(),
+                content = || {
+                    VectorIcon(Icons::Outlined::Info(), Some(string_resource(Res::string::info())), tint = Color::White)
+                },
+            );
+        },
+    );
+}
+
+#[kompozable]
+fn PhotoPage(item: MediaItem, on_tap: Rc<dyn Fn()>) {
+    let zoom = remember_zoomable_state(zoom_spec = ZoomSpec(max_zoom_factor = 8.0));
+    let failed = remember(|| mutable_state_of(false));
+    let located = zoom.clone();
+    let failed_set = failed.clone();
+    AsyncImage(
+        item.path.clone(),
+        None,
+        modifier = Modifier
+            .fill_max_size()
+            .zoomable(zoom.clone(), on_click = Some(Rc::new(move |_| on_tap()) as Rc<dyn Fn(Offset)>)),
+        content_scale = ContentScale::Inside,
+        on_success = Some(Rc::new(move |s: &AsyncImagePainterState| {
+            if let Some(p) = s.painter() {
+                located.set_content_location(
+                    ZoomableContentLocation.scaled_inside_and_center_aligned(Some(p.intrinsic_size())),
+                );
+            }
+        }) as StateListener),
+        on_error = Some(Rc::new(move |_: &AsyncImagePainterState| failed_set.set(true)) as StateListener),
+    );
+    if failed.get() {
+        Box(
+            modifier = Modifier.fill_max_size(),
+            content_alignment = Alignment::Center,
+            content = || Text(string_resource(Res::string::couldnt_open()), color = Color::White),
+        );
+    }
+}
+
+#[kompozable]
+fn VideoPage(item: MediaItem, on_tap: Rc<dyn Fn()>) {
+    let thumb = remember_thumbnail(item.clone(), 512);
+    let play = item.clone();
+    Box(
+        modifier = Modifier.fill_max_size().clickable(on_click = move || on_tap()),
+        content_alignment = Alignment::Center,
+        content = move || {
+            if let ThumbState::Ready(path) = thumb.clone() {
+                AsyncImage(
+                    path.to_string_lossy().to_string(),
+                    None,
+                    modifier = Modifier.fill_max_size(),
+                    content_scale = ContentScale::Fit,
+                );
+            }
+            let play = play.clone();
+            FilledIconButton(
+                on_click = move || bridge().open_external(&play),
+                modifier = Modifier.size(72.dp()),
+                content = || {
+                    VectorIcon(
+                        Icons::Filled::PlayArrow(),
+                        Some(string_resource(Res::string::play())),
+                        modifier = Modifier.size(40.dp()),
+                    )
+                },
+            );
+        },
+    );
+}

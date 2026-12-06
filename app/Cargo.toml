@@ -1,0 +1,24 @@
+[package]
+name = "gallery"
+description = "Gallery, plyGround's photo and video gallery"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+kompoz.workspace = true
+gallery-index = { path = "../crates/gallery-index" }
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
+
+# The program's Windows resources (icon, manifest, version).
+[build-dependencies]
+kompoz-platform.workspace = true
+
+# What KompozR's packages say of the app (`cargo kompoz package <platform> --manifest-path app/Cargo.toml`).
+[package.metadata.kompoz]
+name = "Gallery"
+id = "com.plyg.airgallery"
+summary = "Photos and videos, with AI editing tools"
+icons = ["icons/icon-16.png", "icons/icon-32.png", "icons/icon-48.png", "icons/icon-256.png"]
+categories = ["Graphics", "Photography"]
