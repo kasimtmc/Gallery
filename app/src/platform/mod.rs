@@ -28,6 +28,8 @@ pub trait Bridge: Send + Sync {
     /// Writes the item's thumbnail (`size` pixels on its longer side, JPEG) to `out`; false if it can't be read.
     fn thumbnail(&self, item: &MediaItem, size: u32, out: &Path) -> bool;
     fn cache_dir(&self) -> PathBuf;
+    /// Where the AI models are.
+    fn models_dir(&self) -> PathBuf;
     /// The system's share sheet with the items.
     fn share(&self, items: &[MediaItem]);
     /// Each change below asks the system's confirmation; the library is read again after it.

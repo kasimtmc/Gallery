@@ -115,4 +115,19 @@
     <string name="sent">AirLink ile gönderildi</string>
     <string name="send_failed">Gönderilemedi: %1$s</string>
     <string name="cancel">İptal</string>
+    <string name="tab_ai">Yapay zekâ</string>
+    <string name="ai_remove_background">Arka planı sil</string>
+    <string name="ai_select">Seç</string>
+    <string name="ai_brush">Silgi</string>
+    <string name="ai_select_hint">Seçmek istediğin yere dokun</string>
+    <string name="ai_brush_hint">Silmek istediğin yeri boya</string>
+    <string name="ai_add">Ekle</string>
+    <string name="ai_subtract">Çıkar</string>
+    <string name="ai_cut">Seçimi koru</string>
+    <string name="ai_erase">Sil</string>
+    <string name="ai_clear">Temizle</string>
+    <string name="ai_apply">Uygula</string>
+    <string name="ai_working">Çalışıyor…</string>
+    <string name="ai_no_models">Yapay zekâ modelleri bu cihazda henüz yok</string>
+    <string name="ai_failed">Olmadı: %1$s</string>
 </resources>

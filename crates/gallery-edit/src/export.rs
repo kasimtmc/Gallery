@@ -56,7 +56,25 @@ pub fn read_orientation(path: &Path) -> Option<u16> {
 
 /// `src` edited by `stack`, full size, written to `out` as a JPEG.
 pub fn export(src: &Path, stack: &EditStack, out: &Path) -> Result<(), Error> {
-    let img = render(&load_oriented(src)?, stack, None);
+    export_image(&load_oriented(src)?, src, stack, out)
+}
+
+/// A picture with see-through parts (a cut-out): saved as PNG, which keeps them.
+pub fn has_clear_parts(img: &RgbaImage) -> bool {
+    img.pixels().any(|p| p[3] < 255)
+}
+
+/// `img` (an edit's base: the photo, or what an AI tool made of it) edited by `stack`, written to `out`: a JPEG with
+/// `exif_from`'s EXIF, or a PNG if it has see-through parts (`out`'s extension is the caller's).
+pub fn export_image(img: &RgbaImage, exif_from: &Path, stack: &EditStack, out: &Path) -> Result<(), Error> {
+    let img = render(img, stack, None);
+    let tmp = out.with_extension("part");
+    if has_clear_parts(&img) {
+        img.save_with_format(&tmp, image::ImageFormat::Png)?;
+        std::fs::rename(tmp, out)?;
+        return Ok(());
+    }
+    let src = exif_from;
     let rgb = DynamicImage::ImageRgba8(img).into_rgb8();
     let mut encoded = Vec::new();
     image::codecs::jpeg::JpegEncoder::new_with_quality(&mut encoded, QUALITY).encode_image(&rgb)?;
@@ -69,7 +87,6 @@ pub fn export(src: &Path, stack: &EditStack, out: &Path) -> Result<(), Error> {
         }
         jpeg.set_exif(Some(exif.into()));
     }
-    let tmp = out.with_extension("part");
     let mut file = std::fs::File::create(&tmp)?;
     jpeg.encoder().write_to(&mut file)?;
     std::fs::rename(tmp, out)?;

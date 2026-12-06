@@ -26,7 +26,7 @@ fn edit(history: &MutableState<History>, f: impl FnOnce(&mut EditStack)) {
 }
 
 /// Where the picture (`w` × `h` pixels) sits, fitted in a box of `bw` × `bh` with 16 dp (`pad` px) around it.
-fn fitted(w: f32, h: f32, bw: f32, bh: f32, pad: f32) -> (f32, f32, f32, f32) {
+pub(super) fn fitted(w: f32, h: f32, bw: f32, bh: f32, pad: f32) -> (f32, f32, f32, f32) {
     let (aw, ah) = ((bw - 2.0 * pad).max(1.0), (bh - 2.0 * pad).max(1.0));
     let s = (aw / w).min(ah / h);
     let (dw, dh) = (w * s, h * s);

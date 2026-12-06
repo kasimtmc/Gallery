@@ -19,6 +19,18 @@ val appVersionCode: Int = appVersion.split(".").map { it.takeWhile(Char::isDigit
 val minSdkLevel = 30
 val ndkRelease = "29.0.14206865"
 
+// ONNX Runtime's native library, out of its AAR (nothing else of it goes into the APK).
+val onnxruntime: Configuration by configurations.creating
+val ortJniLibs = tasks.register<Copy>("ortJniLibs") {
+    from({ zipTree(onnxruntime.singleFile) }) {
+        include("jni/arm64-v8a/libonnxruntime.so")
+        eachFile { path = "arm64-v8a/$name" }
+    }
+    includeEmptyDirs = false
+    into(layout.buildDirectory.dir("ortJniLibs"))
+}
+tasks.named("preBuild") { dependsOn(ortJniLibs) }
+
 android {
     namespace = "com.plyg.airgallery"
     compileSdk {
@@ -40,6 +52,7 @@ android {
 
     // libmpv and FFmpeg (scripts/build-libmpv-android.sh puts them here; not in git).
     sourceSets["main"].jniLibs.srcDir("libs")
+    sourceSets["main"].jniLibs.srcDir(layout.buildDirectory.dir("ortJniLibs").get().asFile)
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -51,6 +64,9 @@ dependencies {
     implementation(project(":kompoz"))
     // (the video and audio players' engine; an app that plays no media can drop it and its settings line)
     implementation(project(":kompoz-media"))
+    // ONNX Runtime (Microsoft's, MIT): only its libonnxruntime.so, taken out of the AAR (`ortJniLibs` below). The
+    // AAR itself isn't a dependency: it would add the INTERNET permission and a telemetry initializer.
+    onnxruntime("com.microsoft.onnxruntime:onnxruntime-android:1.32.0@aar")
 }
 
 /**

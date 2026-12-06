@@ -114,6 +114,10 @@ impl Bridge for Desktop {
     fn open_external(&self, item: &MediaItem) {
         let _ = std::process::Command::new("xdg-open").arg(&item.path).spawn();
     }
+    fn models_dir(&self) -> PathBuf {
+        // (development: $GALLERY_MODELS, else the workspace's models/)
+        std::env::var_os("GALLERY_MODELS").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../models"))
+    }
     fn cache_dir(&self) -> PathBuf {
         std::env::temp_dir().join("gallery-dev-cache")
     }

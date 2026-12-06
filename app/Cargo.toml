@@ -11,6 +11,7 @@ kompoz.workspace = true
 gallery-index = { path = "../crates/gallery-index" }
 plyg-mpv = { path = "../crates/plyg-mpv" }
 gallery-edit = { path = "../crates/gallery-edit" }
+gallery-ai = { path = "../crates/gallery-ai" }
 image = { version = "0.25", default-features = false }
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
 

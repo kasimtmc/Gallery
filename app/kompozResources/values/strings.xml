@@ -116,4 +116,19 @@
     <string name="sent">Sent with AirLink</string>
     <string name="send_failed">Couldn\'t send: %1$s</string>
     <string name="cancel">Cancel</string>
+    <string name="tab_ai">AI</string>
+    <string name="ai_remove_background">Remove background</string>
+    <string name="ai_select">Select</string>
+    <string name="ai_brush">Eraser</string>
+    <string name="ai_select_hint">Tap what to select</string>
+    <string name="ai_brush_hint">Paint over what to remove</string>
+    <string name="ai_add">Add</string>
+    <string name="ai_subtract">Take away</string>
+    <string name="ai_cut">Keep selection</string>
+    <string name="ai_erase">Remove</string>
+    <string name="ai_clear">Clear</string>
+    <string name="ai_apply">Apply</string>
+    <string name="ai_working">Working…</string>
+    <string name="ai_no_models">The AI models aren\'t on this device yet</string>
+    <string name="ai_failed">It didn\'t work: %1$s</string>
 </resources>

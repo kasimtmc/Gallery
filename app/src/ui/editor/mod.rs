@@ -2,12 +2,13 @@
 //! smaller copy of the photo); undo, redo, a look at the original; save as a copy or over the original.
 
 mod adjust;
+mod ai;
 mod crop;
 mod filters;
 
 use crate::Res;
 use crate::platform::{self, bridge};
-use gallery_edit::{EditStack, History, export, load_oriented, render};
+use gallery_edit::{EditStack, History, export_image, load_oriented, render};
 use gallery_index::MediaItem;
 use ::image::RgbaImage;
 use kompoz::prelude::*;
@@ -23,6 +24,39 @@ pub enum Tab {
     Crop,
     Adjust,
     Filters,
+    Ai,
+}
+
+/// The pictures an edit can start from (`EditStack::base`): the photo (0), then what AI tools made of it; each full
+/// size (what is saved) and small (the preview's source).
+#[derive(Clone, Default)]
+pub struct Bases {
+    pub full: Vec<Arc<RgbaImage>>,
+    pub previews: Vec<Arc<RgbaImage>>,
+}
+
+impl PartialEq for Bases {
+    fn eq(&self, o: &Bases) -> bool {
+        self.full.len() == o.full.len() && self.full.iter().zip(&o.full).all(|(a, b)| Arc::ptr_eq(a, b))
+    }
+}
+
+impl Bases {
+    pub fn preview(&self, base: u32) -> Option<Arc<RgbaImage>> {
+        self.previews.get(base as usize).or(self.previews.last()).cloned()
+    }
+
+    pub fn full(&self, base: u32) -> Option<Arc<RgbaImage>> {
+        self.full.get(base as usize).or(self.full.last()).cloned()
+    }
+
+    /// A new base made of `img` (full size); its index.
+    pub fn push(&mut self, img: RgbaImage) -> u32 {
+        let preview = render(&img, &EditStack::default(), Some(PREVIEW_SIDE));
+        self.full.push(Arc::new(img));
+        self.previews.push(Arc::new(preview));
+        (self.full.len() - 1) as u32
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -32,32 +66,39 @@ enum Saving {
     Failed,
 }
 
-/// The name of a saved copy: `IMG_1.jpg` → `IMG_1_edited.jpg`.
-fn copy_name(path: &str) -> String {
+/// The name of a saved copy: `IMG_1.jpg` → `IMG_1_edited.jpg` (`.png` for a cut-out).
+fn copy_name(path: &str, png: bool) -> String {
     let file = path.rsplit('/').next().unwrap_or("photo");
     let stem = file.rsplit_once('.').map_or(file, |(s, _)| s);
-    format!("{stem}_edited.jpg")
+    format!("{stem}_edited.{}", if png { "png" } else { "jpg" })
 }
 
-fn temp_file() -> PathBuf {
+fn temp_file(png: bool) -> PathBuf {
     let dir = bridge().cache_dir().join("edit");
     let _ = std::fs::create_dir_all(&dir);
-    dir.join("edited.jpg")
+    dir.join(if png { "edited.png" } else { "edited.jpg" })
 }
 
 #[kompozable]
 pub fn Editor(item: MediaItem, on_close: Rc<dyn Fn()>) {
-    let source = remember_keyed(item.id, || mutable_state_of(None::<Arc<RgbaImage>>));
+    let bases = remember_keyed(item.id, || mutable_state_of(Bases::default()));
     let path = item.path.clone();
     LaunchedEffect(item.id, async {
         let p = path.clone();
         let loaded = with_context_background(Dispatchers::IO, move || async move {
-            load_oriented(std::path::Path::new(&p)).ok().map(|img| Arc::new(render(&img, &EditStack::default(), Some(PREVIEW_SIDE))))
+            load_oriented(std::path::Path::new(&p)).ok().map(|img| {
+                let mut b = Bases::default();
+                b.push(img);
+                b
+            })
         })
         .await;
-        source.set(loaded);
+        if let Some(b) = loaded {
+            bases.set(b);
+        }
     });
     let history = remember_keyed(item.id, || mutable_state_of(History::new()));
+    let ai = remember_keyed(item.id, || mutable_state_of(ai::AiState::default()));
     let tab = remember(|| mutable_state_of(Tab::Adjust));
     let comparing = remember(|| mutable_state_of(false));
     let asking_discard = remember(|| mutable_state_of(false));
@@ -68,12 +109,17 @@ pub fn Editor(item: MediaItem, on_close: Rc<dyn Fn()>) {
         if tab.get() == Tab::Crop {
             s.crop = None;
         }
+        if tab.get() == Tab::Ai {
+            // (the AI tools work on the base itself: no crop, turn or color over it, taps land where they look)
+            s = EditStack { base: s.base, ..EditStack::default() };
+        }
         s
     };
+    let source = bases.get().preview(shown.base);
     let rendered = remember(|| mutable_state_of(None::<Arc<RgbaImage>>));
-    let src_key = source.get().as_ref().map_or(0, |s| Arc::as_ptr(s) as usize);
+    let src_key = source.as_ref().map_or(0, |s| Arc::as_ptr(s) as usize);
     LaunchedEffect((src_key, shown.clone()), async {
-        let Some(src) = source.get() else { return };
+        let Some(src) = source.clone() else { return };
         delay(30).await; // (a burst of slider moves renders once)
         let stack = shown.clone();
         let out = with_context_background(Dispatchers::IO, move || async move { Arc::new(render(&src, &stack, None)) }).await;
@@ -98,24 +144,29 @@ pub fn Editor(item: MediaItem, on_close: Rc<dyn Fn()>) {
     });
     let scope = remember_coroutine_scope();
     let save: Rc<dyn Fn(bool)> = {
-        let (item, history, saving, close, scope) = (item.clone(), history.clone(), saving.clone(), on_close.clone(), scope.clone());
+        let (item, history, saving, close, scope, bases) =
+            (item.clone(), history.clone(), saving.clone(), on_close.clone(), scope.clone(), bases.clone());
         Rc::new(move |over: bool| {
+            let stack = history.get().current().clone();
+            let Some(base) = bases.get().full(stack.base) else { return };
             saving.set(Saving::Busy);
-            let (item, stack, saving, close) = (item.clone(), history.get().current().clone(), saving.clone(), close.clone());
+            let (item, saving, close) = (item.clone(), saving.clone(), close.clone());
+            // a cut-out is saved as PNG (it keeps the see-through parts)
+            let png = gallery_edit::has_clear_parts(&base);
             let scope_item = item.clone();
             scope.launch(async move {
                 let src = PathBuf::from(&scope_item.path);
-                let tmp = temp_file();
+                let tmp = temp_file(png);
                 let written = with_context_background(Dispatchers::IO, {
                     let tmp = tmp.clone();
-                    move || async move { export(&src, &stack, &tmp).is_ok() }
+                    move || async move { export_image(&base, &src, &stack, &tmp).is_ok() }
                 })
                 .await;
                 if !written {
                     saving.set(Saving::Failed);
-                } else if over {
+                } else if over && !png {
                     bridge().overwrite(&item, &tmp); // (the answer: set_on_request_result above)
-                } else if bridge().save_copy(&item, &tmp, &copy_name(&item.path)).is_some() {
+                } else if bridge().save_copy(&item, &tmp, &copy_name(&item.path, png)).is_some() {
                     close();
                 } else {
                     saving.set(Saving::Failed);
@@ -131,7 +182,8 @@ pub fn Editor(item: MediaItem, on_close: Rc<dyn Fn()>) {
                 modifier = Modifier.fill_max_width().weight(1.0),
                 content_alignment = Alignment::Center,
                 content = || {
-                    let picture = if comparing.get() { source.get() } else { rendered.get().or(source.get()) };
+                    let original = bases.get().preview(0);
+                    let picture = if comparing.get() { original } else { rendered.get().or(source.clone()) };
                     if let Some(img) = picture.clone() {
                         Preview(img);
                     } else {
@@ -142,7 +194,12 @@ pub fn Editor(item: MediaItem, on_close: Rc<dyn Fn()>) {
                     {
                         crop::CropFrame(history.clone(), img.width(), img.height());
                     }
-                    if saving.get() == Saving::Busy {
+                    if tab.get() == Tab::Ai
+                        && let Some(img) = source.clone()
+                    {
+                        ai::AiCanvas(ai.clone(), img.width(), img.height(), bases.get().full(history.get().current().base));
+                    }
+                    if saving.get() == Saving::Busy || ai.get().busy {
                         IndeterminateCircularProgressIndicator();
                     }
                 },
@@ -155,9 +212,10 @@ pub fn Editor(item: MediaItem, on_close: Rc<dyn Fn()>) {
                 );
             }
             match tab.get() {
-                Tab::Crop => crop::CropTools(history.clone(), source.get().map(|s| (s.width(), s.height()))),
+                Tab::Crop => crop::CropTools(history.clone(), source.clone().map(|s| (s.width(), s.height()))),
                 Tab::Adjust => adjust::AdjustTools(history.clone()),
-                Tab::Filters => filters::FilterTools(history.clone(), source.get()),
+                Tab::Filters => filters::FilterTools(history.clone(), source.clone()),
+                Tab::Ai => ai::AiTools(history.clone(), bases.clone(), ai.clone()),
             }
             Tabs(tab.clone());
             if asking_discard.get() {
@@ -272,7 +330,8 @@ fn Tabs(tab: MutableState<Tab>) {
             for (this, icon, label) in [
                 (Tab::Crop, Icons::Filled::Crop(), Res::string::tab_crop()),
                 (Tab::Adjust, Icons::Filled::Tune(), Res::string::tab_adjust()),
-                (Tab::Filters, Icons::Filled::AutoAwesome(), Res::string::tab_filters()),
+                (Tab::Filters, Icons::Filled::Palette(), Res::string::tab_filters()),
+                (Tab::Ai, Icons::Filled::AutoAwesome(), Res::string::tab_ai()),
             ] {
                 let tab = tab.clone();
                 NavigationBarItem(

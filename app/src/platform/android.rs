@@ -39,6 +39,9 @@ impl Bridge for NotReady {
     fn cache_dir(&self) -> PathBuf {
         std::env::temp_dir()
     }
+    fn models_dir(&self) -> PathBuf {
+        std::env::temp_dir()
+    }
     fn open_external(&self, _: &MediaItem) {}
     fn share_opened(&self) {}
     fn airlink_status(&self) -> Option<gallery_index::airlink::AirLinkStatus> {
@@ -204,6 +207,12 @@ impl Bridge for Android {
         self.call(c"viewExternal", c"(JZ)V", |env, obj, m| {
             env.call_void(obj, m, &[jvalue::from(item.id), jvalue::from(item.kind == MediaKind::Video)]).then_some(())
         });
+    }
+
+    fn models_dir(&self) -> PathBuf {
+        self.call(c"modelsDir", c"()[B", |env, obj, m| env.utf8(env.call_object(obj, m, &[])?.object()))
+            .map(PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir)
     }
 
     fn cache_dir(&self) -> PathBuf {

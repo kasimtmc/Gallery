@@ -5,3 +5,16 @@
 | Debug APK | — | 51.8 MB (libgallery.so 22.6 MB, dex 12.8 MB) | 2026-12-06, arm64 only |
 | First grid with 20 000 items | ≤ 1 s | not yet measured | Xiaomi 14 Ultra (install via USB blocked) |
 | Frames over 8.3 ms while scrolling | < 1 % | not yet measured | Xiaomi 14 Ultra |
+
+## AI tools (desktop, 16 cores, ONNX Runtime CPU; 1600×1200 photo)
+
+| Tool | First run (loads the model) | Next runs |
+|---|---|---|
+| Background removal (BiRefNet lite fp16) | 13.4 s | 10.4 s |
+| Tap to select: encode once | 0.70 s | 0.71 s |
+| Tap to select: each tap | 0.19 s | 0.06 s |
+| Object removal (LaMa fp32, 512²) | 9.3 s | 2.5 s |
+
+Background removal after the switch to BiRefNet lite 512 (fp32): 2.6 s next runs, peak 1.96 GB (the 1024 export:
+10.4 s, peak 7.3 GB — MIUI killed Gallery past 6 GB). Peaks (4000×3000): tap to select 0.38 GB, object removal 1.0 GB.
+ONNX Runtime's CPU arena and memory pattern are off: memory goes back after each run.

@@ -431,6 +431,10 @@ object GalleryBridge {
         activity.runOnUiThread { activity.startActivity(android.content.Intent.createChooser(intent, null)) }
     }
 
+    /** The AI models' folder (the app's own external files: models are pushed or downloaded there). */
+    fun modelsDir(): ByteArray =
+        File(activity.getExternalFilesDir(null) ?: activity.filesDir, "models").apply { mkdirs() }.absolutePath.toByteArray()
+
     /** The app's cache folder (the thumbnails' cache goes in it). */
     fun cacheDir(): ByteArray = activity.cacheDir.absolutePath.toByteArray()
 

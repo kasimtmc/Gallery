@@ -62,3 +62,27 @@ fn export_identity_same_size() {
     let img = image::open(&o).unwrap();
     assert_eq!((img.width(), img.height()), (20, 40));
 }
+
+#[test]
+fn export_image_with_clear_parts_is_png() {
+    let mut img = image::RgbaImage::from_pixel(8, 6, image::Rgba([10, 20, 30, 255]));
+    img.put_pixel(0, 0, image::Rgba([0, 0, 0, 0]));
+    assert!(has_clear_parts(&img));
+    let o = out("clear.png");
+    export_image(&img, &data("turned.jpg"), &EditStack::default(), &o).unwrap();
+    assert_eq!(image::ImageFormat::from_path(&o).unwrap(), image::ImageFormat::Png);
+    let back = image::open(&o).unwrap().to_rgba8();
+    assert_eq!(back.get_pixel(0, 0)[3], 0);
+    assert_eq!(back.get_pixel(1, 1)[3], 255);
+}
+
+#[test]
+fn export_image_opaque_is_jpeg_with_exif() {
+    let img = image::RgbaImage::from_pixel(8, 6, image::Rgba([10, 20, 30, 255]));
+    assert!(!has_clear_parts(&img));
+    let o = out("opaque.jpg");
+    export_image(&img, &data("turned.jpg"), &EditStack::default(), &o).unwrap();
+    let bytes = std::fs::read(&o).unwrap();
+    assert!(bytes.windows(9).any(|w| w == b"TestCam 1"));
+    assert_eq!(read_orientation(&o), Some(1));
+}

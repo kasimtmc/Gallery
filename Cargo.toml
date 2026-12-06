@@ -31,3 +31,6 @@ opt-level = 3
 
 [profile.dev.package.gallery-index]
 opt-level = 2
+
+[profile.dev.package.gallery-ai]
+opt-level = 3

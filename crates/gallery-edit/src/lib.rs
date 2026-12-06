@@ -9,7 +9,7 @@ mod geometry;
 mod history;
 mod stack;
 
-pub use export::{Error, QUALITY, export, load_oriented, read_orientation};
+pub use export::{Error, QUALITY, export, export_image, has_clear_parts, load_oriented, read_orientation};
 pub use crop::{Corner, centered_crop, move_corner};
 pub use geometry::straighten_scale;
 pub use history::History;
