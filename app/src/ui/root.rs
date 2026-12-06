@@ -3,6 +3,8 @@
 use crate::platform::{self, OpenRequest, Permission, bridge};
 use crate::state::Library;
 use crate::Res;
+use crate::ui::editor::Editor;
+use crate::ui::player::PlayerScreen;
 use crate::ui::shell::Shell;
 use crate::ui::single_viewer::SingleViewer;
 use crate::ui::viewer::Viewer;
@@ -24,26 +26,58 @@ pub fn Root() {
         if version.get() > 0 {
             delay(300).await;
         }
-        let (items, permission) = with_context_background(Dispatchers::IO, || async {
+        let (items, permission, airlink) = with_context_background(Dispatchers::IO, || async {
             let b = bridge();
             let permission = b.permission();
-            (b.query_media(true), permission)
+            (b.query_media(true), permission, b.airlink_status())
         })
         .await;
-        library.set(Library { items: Arc::from(items), permission, loaded: true });
+        library.set(Library { items: Arc::from(items), permission, loaded: true, airlink });
+    });
+    // A send through AirLink while it runs (and a few seconds after).
+    let transfer = remember(|| mutable_state_of(None::<gallery_index::airlink::Transfer>));
+    DisposableEffect((), || {
+        platform::set_on_transfer_changed(move |id| {
+            if let Some(t) = bridge().airlink_transfer(&id) {
+                transfer.set(Some(t));
+            }
+        });
+        on_dispose(|| {})
     });
     let viewing = remember(|| mutable_state_of(None::<(Arc<[i64]>, usize)>));
+    // A video playing in Gallery's player: its source (a path or fd://N) and its name.
+    let playing = remember(|| mutable_state_of(None::<(String, String)>));
+    // A photo open in the editor.
+    let editing = remember(|| mutable_state_of(None::<gallery_index::MediaItem>));
     // A photo another app opened that isn't in the library.
     let opened_file = remember(|| mutable_state_of(None::<std::path::PathBuf>));
     DisposableEffect((), || {
         platform::set_on_open(move |request| match request {
             OpenRequest::Media(id) => viewing.set(Some((Arc::from(vec![id]), 0))),
             OpenRequest::File { path, .. } => opened_file.set(Some(path)),
+            OpenRequest::Video { source, title } => playing.set(Some((source, title))),
         });
         on_dispose(|| {})
     });
     BackHandler(enabled = opened_file.get().is_some(), on_back = || opened_file.set(None));
     let lib = library.get();
+    if let Some(item) = editing.get() {
+        let close = editing.clone();
+        // (the editor and the player are always dark, whatever the system's theme)
+        MaterialTheme(color_scheme = dark_color_scheme(), content = move || Editor(item.clone(), Rc::new({
+            let close = close.clone();
+            move || close.set(None)
+        })));
+        return;
+    }
+    if let Some((source, title)) = playing.get() {
+        let close = playing.clone();
+        MaterialTheme(color_scheme = dark_color_scheme(), content = move || PlayerScreen(source.clone(), title.clone(), Rc::new({
+            let close = close.clone();
+            move || close.set(None)
+        })));
+        return;
+    }
     if let Some(path) = opened_file.get() {
         let close = opened_file.clone();
         SingleViewer(path, Rc::new(move || close.set(None)));
@@ -79,7 +113,34 @@ pub fn Root() {
         );
         if let Some((ids, at)) = viewing.get() {
             let close = viewing.clone();
-            Viewer(lib.clone(), ids, at, Rc::new(move || close.set(None)));
+            let play = playing.clone();
+            Viewer(
+                lib.clone(),
+                ids,
+                at,
+                Rc::new(move || close.set(None)),
+                Rc::new(move |item: gallery_index::MediaItem| {
+                    let name = item.path.rsplit('/').next().unwrap_or_default().to_string();
+                    play.set(Some((item.path.clone(), name)));
+                }),
+                {
+                    let edit = editing.clone();
+                    Rc::new(move |item: gallery_index::MediaItem| edit.set(Some(item)))
+                },
+            );
+        }
+        // (over everything, at the bottom: over the viewer's bar too when it is open)
+        if let Some(t) = transfer.get() {
+            let hide = transfer.clone();
+            let above = if viewing.get().is_some() { 72.dp() } else { 80.dp() };
+            Box(
+                modifier = Modifier.fill_max_size().window_insets_padding(WindowInsets::navigation_bars()).padding_sides(bottom = above),
+                content_alignment = Alignment::BottomCenter,
+                content = move || crate::ui::transfer_bar::TransferBar(t.clone(), Rc::new({
+                    let hide = hide.clone();
+                    move || hide.set(None)
+                })),
+            );
         }
     }
 }

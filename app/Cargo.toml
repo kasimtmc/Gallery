@@ -9,6 +9,9 @@ publish.workspace = true
 [dependencies]
 kompoz.workspace = true
 gallery-index = { path = "../crates/gallery-index" }
+plyg-mpv = { path = "../crates/plyg-mpv" }
+gallery-edit = { path = "../crates/gallery-edit" }
+image = { version = "0.25", default-features = false }
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
 
 # The program's Windows resources (icon, manifest, version).

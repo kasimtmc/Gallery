@@ -52,8 +52,45 @@ object GalleryBridge {
         nativeMediaChanged()
     }
 
-    fun activityResult(requestCode: Int, resultCode: Int) {
-        nativeRequestResult(requestCode, resultCode == Activity.RESULT_OK)
+    fun activityResult(requestCode: Int, resultCode: Int, data: android.content.Intent?) {
+        var ok = resultCode == Activity.RESULT_OK
+        if (requestCode == 104) ok = finishOverwrite(ok)
+        if (requestCode == 105 && ok) data?.getStringExtra("com.plyg.airlink.extra.TRANSFER_ID")?.let { watchTransfer(it) }
+        nativeRequestResult(requestCode, ok)
+    }
+
+    // ---- a send's progress (AirLink's /transfers/<id>, contract §3a) ----
+
+    private var transferObserver: ContentObserver? = null
+
+    private fun watchTransfer(id: String) {
+        transferObserver?.let { activity.contentResolver.unregisterContentObserver(it) }
+        val uri = Uri.parse("content://com.plyg.airlink.api/transfers/$id")
+        val o = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) = nativeTransferChanged(id.toByteArray())
+        }
+        try {
+            activity.contentResolver.registerContentObserver(uri, false, o)
+            transferObserver = o
+        } catch (e: Exception) { return }
+        nativeTransferChanged(id.toByteArray())
+    }
+
+    /** The transfer's row (gallery-index's airlink.rs reads it); empty if there is none. */
+    fun airlinkTransfer(id: ByteArray): ByteArray = try {
+        activity.contentResolver.query(Uri.parse("content://com.plyg.airlink.api/transfers/${String(id)}"), null, null, null, null)?.use { c ->
+            if (!c.moveToFirst()) return ByteArray(0)
+            val text = { n: String -> c.getColumnIndex(n).let { if (it < 0 || c.isNull(it)) "" else clean(c.getString(it)) } }
+            listOf("id", "name", "files_done", "files_total", "bytes_done", "bytes_total", "state", "error")
+                .joinToString("\t") { text(it) }.toByteArray()
+        } ?: ByteArray(0)
+    } catch (e: Exception) { ByteArray(0) }
+
+    /** Cancels a send (contract §3a, optional on AirLink's side). */
+    fun cancelTransfer(id: ByteArray) {
+        val intent = android.content.Intent("com.plyg.airlink.action.CANCEL_TRANSFER").setPackage("com.plyg.airlink")
+            .putExtra("com.plyg.airlink.extra.TRANSFER_ID", String(id))
+        activity.runOnUiThread { try { activity.startActivity(intent) } catch (e: Exception) { } }
     }
 
     // ---- permission: 0 none, 1 the user's selected photos only, 2 all ----
@@ -204,6 +241,128 @@ object GalleryBridge {
         if (list.isNotEmpty()) confirm(MediaStore.createDeleteRequest(activity.contentResolver, list), 103)
     }
 
+    // ---- saving an edit ----
+
+    /**
+     * An edited photo (a JPEG at `tempPath`) saved as a new photo beside the original (same folder, its shot time),
+     * named `name`. Returns the new item's id, or -1.
+     */
+    fun saveCopy(srcId: Long, tempPath: ByteArray, name: ByteArray): Long {
+        val resolver = activity.contentResolver
+        var folder = "Pictures/Gallery/"
+        var taken = System.currentTimeMillis()
+        resolver.query(contentUri(srcId, false), arrayOf(MediaStore.MediaColumns.RELATIVE_PATH, MediaStore.MediaColumns.DATE_TAKEN),
+            null, null, null)?.use { if (it.moveToFirst()) {
+                it.getString(0)?.let { p -> folder = p }
+                if (!it.isNull(1)) taken = it.getLong(1)
+            } }
+        val values = android.content.ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, String(name))
+            put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
+            put(MediaStore.MediaColumns.RELATIVE_PATH, folder)
+            put(MediaStore.MediaColumns.DATE_TAKEN, taken)
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        val uri = try {
+            resolver.insert(MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), values)
+        } catch (e: Exception) { null } ?: return -1
+        return try {
+            resolver.openOutputStream(uri, "w")!!.use { out -> File(String(tempPath)).inputStream().use { it.copyTo(out) } }
+            resolver.update(uri, android.content.ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+            ContentUris.parseId(uri)
+        } catch (e: Exception) {
+            resolver.delete(uri, null, null)
+            -1
+        }
+    }
+
+    private var pendingOverwrite: Pair<Long, String>? = null
+
+    /** The edit written over the original, after the system's confirmation (nativeRequestResult 104). */
+    fun overwrite(srcId: Long, tempPath: ByteArray) {
+        pendingOverwrite = srcId to String(tempPath)
+        confirm(MediaStore.createWriteRequest(activity.contentResolver, listOf(contentUri(srcId, false))), 104)
+    }
+
+    private fun finishOverwrite(ok: Boolean): Boolean {
+        val (id, path) = pendingOverwrite ?: return false
+        pendingOverwrite = null
+        if (!ok) return false
+        return try {
+            activity.contentResolver.openOutputStream(contentUri(id, false), "wt")!!.use { out ->
+                File(path).inputStream().use { it.copyTo(out) }
+            }
+            true
+        } catch (e: Exception) { false }
+    }
+
+    // ---- AirLink (docs/airlink-contract.md) ----
+
+    /** An item Gallery shows now: one of MediaStore's (its uri) or a file of Gallery's own (its path). */
+    class Shown(val mediaUri: Uri?, val path: String?, val mime: String, val name: String)
+
+    @Volatile var shown: List<Shown> = emptyList()
+
+    /** What Gallery shows now, rows "M\tid\tI|V\tmime\tname" or "F\tpath\tmime\tname" (the Rust side sets it). */
+    fun setShown(rows: ByteArray) {
+        shown = String(rows).lineSequence().filter { it.isNotBlank() }.mapNotNull { line ->
+            val f = line.split('\t')
+            when (f.getOrNull(0)) {
+                "M" -> f.getOrNull(1)?.toLongOrNull()?.let { Shown(contentUri(it, f.getOrNull(2) == "V"), null, f.getOrElse(3) { "" }, f.getOrElse(4) { "" }) }
+                "F" -> Shown(null, f.getOrNull(1), f.getOrElse(2) { "" }, f.getOrElse(3) { "" })
+                else -> null
+            }
+        }.toList()
+    }
+
+    /** AirLink's status and computers as rows (gallery-index's airlink.rs reads them); empty if AirLink isn't there. */
+    fun airlinkStatus(): ByteArray {
+        val out = StringBuilder()
+        try {
+            val resolver = activity.contentResolver
+            resolver.query(Uri.parse("content://com.plyg.airlink.api/status"), null, null, null, null)?.use { c ->
+                if (!c.moveToFirst()) return ByteArray(0)
+                val version = c.getInt(c.getColumnIndexOrThrow("api_version"))
+                val target = c.getColumnIndex("fling_target").let { if (it < 0 || c.isNull(it)) "" else c.getString(it) }
+                out.append(version).append('\t').append(clean(target)).append('\t').append('\n')
+            } ?: return ByteArray(0)
+            resolver.query(Uri.parse("content://com.plyg.airlink.api/devices"), null, null, null, null)?.use { c ->
+                while (c.moveToNext()) {
+                    val text = { name: String -> clean(c.getString(c.getColumnIndexOrThrow(name))) }
+                    val flag = { name: String -> c.getInt(c.getColumnIndexOrThrow(name)) }
+                    out.append(text("id")).append('\t').append(text("name")).append('\t').append(text("platform"))
+                        .append('\t').append(flag("online")).append('\t').append(flag("takes_fling")).append('\n')
+                }
+            }
+        } catch (e: Exception) {
+            return ByteArray(0)
+        }
+        return out.toString().toByteArray()
+    }
+
+    /** Sends the items (rows "id\tI|V") to a computer through AirLink; empty `deviceId`: AirLink's fling target. */
+    fun sendToComputer(rows: ByteArray, deviceId: ByteArray) {
+        val list = uris(rows)
+        if (list.isEmpty()) return
+        val intent = android.content.Intent("com.plyg.airlink.action.SEND_TO_DEVICE")
+            .setPackage("com.plyg.airlink")
+            .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        if (list.size == 1) intent.putExtra(android.content.Intent.EXTRA_STREAM, list[0])
+        else intent.putParcelableArrayListExtra(android.content.Intent.EXTRA_STREAM, ArrayList(list))
+        val clip = android.content.ClipData.newRawUri(null, list[0])
+        list.drop(1).forEach { clip.addItem(android.content.ClipData.Item(it)) }
+        intent.clipData = clip
+        val id = String(deviceId)
+        if (id.isNotEmpty()) intent.putExtra("com.plyg.airlink.extra.DEVICE_ID", id)
+        activity.runOnUiThread {
+            try {
+                @Suppress("DEPRECATION") activity.startActivityForResult(intent, 105)
+            } catch (e: Exception) {
+                nativeRequestResult(105, false)
+            }
+        }
+    }
+
     /** The item in another app (a video in the system's player, until Plan 2's own). */
     fun viewExternal(id: Long, isVideo: Boolean) = viewElsewhere(contentUri(id, isVideo), if (isVideo) "video/*" else "image/*")
 
@@ -233,10 +392,18 @@ object GalleryBridge {
         val uri = intent.data ?: return
         val mime = intent.type ?: activity.contentResolver.getType(uri) ?: ""
         val video = mime.startsWith("video/")
+        if (video) {
+            // Played at once in Gallery's player, from the file another app gave (mpv reads the descriptor, closes it).
+            val name = clean(queryName(uri) ?: "video")
+            val fd = try {
+                activity.contentResolver.openFileDescriptor(uri, "r")?.detachFd()
+            } catch (e: Exception) { null }
+            if (fd != null) nativeOpenVideo(fd, name.toByteArray()) else viewElsewhere(uri, mime)
+            return
+        }
         if (uri.authority == MediaStore.AUTHORITY && permissionState() == 2) {
             uri.lastPathSegment?.toLongOrNull()?.let { nativeOpenMedia(it); return }
         }
-        if (video) { viewElsewhere(uri, mime); return }
         openedUri = uri
         Thread({
             val name = clean(queryName(uri) ?: "photo")
@@ -272,4 +439,6 @@ object GalleryBridge {
     @JvmStatic private external fun nativeRequestResult(requestCode: Int, ok: Boolean)
     @JvmStatic private external fun nativeOpenMedia(id: Long)
     @JvmStatic private external fun nativeOpenFile(path: ByteArray, mime: ByteArray)
+    @JvmStatic private external fun nativeOpenVideo(fd: Int, name: ByteArray)
+    @JvmStatic private external fun nativeTransferChanged(id: ByteArray)
 }

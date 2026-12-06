@@ -22,8 +22,24 @@ fn Action(icon: ImageVector, label: String, on_click: Rc<dyn Fn()>, #[default(Co
 
 /// The bar a selection shows: how many, and share / favorite / delete (in the trash: restore / delete forever).
 #[kompozable]
-pub fn SelectionBar(items: Vec<MediaItem>, in_trash: bool, on_done: Rc<dyn Fn()>, #[default(Modifier)] modifier: Modifier) {
+pub fn SelectionBar(
+    items: Vec<MediaItem>,
+    in_trash: bool,
+    airlink: Option<gallery_index::airlink::AirLinkStatus>,
+    on_done: Rc<dyn Fn()>,
+    #[default(Modifier)] modifier: Modifier,
+) {
     let n = items.len() as i32;
+    let picking = remember(|| mutable_state_of(false));
+    if picking.get()
+        && let Some(status) = airlink.clone()
+    {
+        let (p, d) = (picking.clone(), on_done.clone());
+        crate::ui::send::ComputerSheet(status, items.clone(), Rc::new(move || {
+            p.set(false);
+            d();
+        }));
+    }
     let items = Rc::new(items);
     Surface(
         modifier = modifier.fill_max_width(),
@@ -57,6 +73,13 @@ pub fn SelectionBar(items: Vec<MediaItem>, in_trash: bool, on_done: Rc<dyn Fn()>
                         let all_favorite = items.iter().all(|i| i.favorite);
                         let (d2, d3) = (d.clone(), d.clone());
                         Action(Icons::Filled::Share(), string_resource(Res::string::share()), Rc::new(move || bridge().share(&a)));
+                        if crate::ui::send::can_send(&airlink) {
+                            let (it, st, p) = (items.clone(), airlink.clone(), picking.clone());
+                            Action(Icons::AutoMirrored::Filled::Send(), string_resource(Res::string::send_to_computer()), Rc::new(move || {
+                                let p = p.clone();
+                                crate::ui::send::send(&st, &it, &move || p.set(true));
+                            }));
+                        }
                         Action(
                             if all_favorite { Icons::Filled::Favorite() } else { Icons::Outlined::FavoriteBorder() },
                             string_resource(Res::string::favorite()),
@@ -79,8 +102,20 @@ pub fn SelectionBar(items: Vec<MediaItem>, in_trash: bool, on_done: Rc<dyn Fn()>
 
 /// The viewer's bar for the item on screen: share, favorite, delete (in the trash: restore, delete forever).
 #[kompozable]
-pub fn ViewerBar(item: MediaItem, #[default(Modifier)] modifier: Modifier) {
+pub fn ViewerBar(
+    item: MediaItem,
+    airlink: Option<gallery_index::airlink::AirLinkStatus>,
+    on_edit: Rc<dyn Fn(MediaItem)>,
+    #[default(Modifier)] modifier: Modifier,
+) {
     let one = Rc::new(vec![item.clone()]);
+    let picking = remember(|| mutable_state_of(false));
+    if picking.get()
+        && let Some(status) = airlink.clone()
+    {
+        let p = picking.clone();
+        crate::ui::send::ComputerSheet(status, vec![item.clone()], Rc::new(move || p.set(false)));
+    }
     Row(
         modifier = modifier
             .fill_max_width()
@@ -95,7 +130,18 @@ pub fn ViewerBar(item: MediaItem, #[default(Modifier)] modifier: Modifier) {
                 Action(Icons::Filled::DeleteForever(), string_resource(Res::string::delete_forever()), Rc::new(move || bridge().delete_forever(&b)), tint = Color::White);
             } else {
                 let fav = item.favorite;
+                if item.kind == gallery_index::MediaKind::Image {
+                    let (edit, it) = (on_edit.clone(), item.clone());
+                    Action(Icons::Filled::Edit(), string_resource(Res::string::edit()), Rc::new(move || edit(it.clone())), tint = Color::White);
+                }
                 Action(Icons::Filled::Share(), string_resource(Res::string::share()), Rc::new(move || bridge().share(&a)), tint = Color::White);
+                if crate::ui::send::can_send(&airlink) {
+                    let (it, st, p) = (one.clone(), airlink.clone(), picking.clone());
+                    Action(Icons::AutoMirrored::Filled::Send(), string_resource(Res::string::send_to_computer()), Rc::new(move || {
+                        let p = p.clone();
+                        crate::ui::send::send(&st, &it, &move || p.set(true));
+                    }), tint = Color::White);
+                }
                 Action(
                     if fav { Icons::Filled::Favorite() } else { Icons::Outlined::FavoriteBorder() },
                     string_resource(if fav { Res::string::unfavorite() } else { Res::string::favorite() }),

@@ -3,6 +3,7 @@
 //! development until the desktop version has its own index).
 
 use gallery_index::MediaItem;
+use gallery_index::airlink::AirLinkStatus;
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
@@ -34,10 +35,37 @@ pub trait Bridge: Send + Sync {
     /// Into the trash (`true`) or back out of it.
     fn trash(&self, items: &[MediaItem], to_trash: bool);
     fn delete_forever(&self, items: &[MediaItem]);
+    /// An edited photo (a JPEG at `temp`) saved as a new photo beside `src`, named `name`: its id.
+    fn save_copy(&self, src: &MediaItem, temp: &Path, name: &str) -> Option<i64>;
+    /// The edit written over `src` after the system's confirmation; the answer comes as [`request_result`] 104.
+    fn overwrite(&self, src: &MediaItem, temp: &Path);
     /// Shares the photo another app opened in Gallery (by its own uri).
     fn share_opened(&self);
+    /// AirLink's status and paired computers, or `None` if AirLink isn't there (docs/airlink-contract.md).
+    fn airlink_status(&self) -> Option<AirLinkStatus>;
+    /// The items to a computer through AirLink (`None`: AirLink's own choice); its answer comes as request 105.
+    fn send_to_computer(&self, items: &[MediaItem], device: Option<&str>);
+    /// A send's progress (contract §3a), or `None` if AirLink has no row for it.
+    fn airlink_transfer(&self, id: &str) -> Option<gallery_index::airlink::Transfer>;
+    fn cancel_transfer(&self, id: &str);
+    /// What Gallery shows now (AirLink's fling asks for it).
+    fn set_shown(&self, shown: &[Shown]);
     /// Opens the item in another app (a video in the system's player until Gallery has its own).
     fn open_external(&self, item: &MediaItem);
+}
+
+/// A line in the platform's log (Android: logcat, tag "gallery"; elsewhere stderr).
+pub fn log(text: &str) {
+    #[cfg(target_os = "android")]
+    android::log(text);
+    #[cfg(not(target_os = "android"))]
+    eprintln!("gallery: {text}");
+}
+
+/// Before the first video player: Android gives FFmpeg the Java VM (MediaCodec decoding, the video output).
+pub fn prepare_video() {
+    #[cfg(target_os = "android")]
+    android::prepare_video();
 }
 
 pub fn bridge() -> &'static dyn Bridge {
@@ -52,6 +80,37 @@ thread_local! {
     static ON_CHANGE: RefCell<Option<Box<dyn Fn()>>> = const { RefCell::new(None) };
 }
 
+/// An item Gallery shows, for AirLink's fling.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Shown {
+    Media(MediaItem),
+    /// A file of Gallery's own (another app's photo opened here).
+    File { path: PathBuf, mime: String },
+}
+
+/// The rows the Kotlin side's `setShown` takes.
+pub fn shown_rows(shown: &[Shown]) -> String {
+    let clean = gallery_index::clean_field;
+    shown
+        .iter()
+        .map(|s| match s {
+            Shown::Media(i) => format!(
+                "M\t{}\t{}\t{}\t{}\n",
+                i.id,
+                if i.kind == gallery_index::MediaKind::Video { 'V' } else { 'I' },
+                clean(&i.mime),
+                clean(i.path.rsplit('/').next().unwrap_or_default())
+            ),
+            Shown::File { path, mime } => format!(
+                "F\t{}\t{}\t{}\n",
+                clean(&path.to_string_lossy()),
+                clean(mime),
+                clean(&path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())
+            ),
+        })
+        .collect()
+}
+
 /// Another app asked Gallery to show something.
 #[derive(Clone, Debug, PartialEq)]
 pub enum OpenRequest {
@@ -59,6 +118,8 @@ pub enum OpenRequest {
     Media(i64),
     /// A photo that isn't (copied into the cache).
     File { path: PathBuf, mime: String },
+    /// A video, played at once: a path or `fdclose://N`, and its name.
+    Video { source: String, title: String },
 }
 
 type OnOpen = Option<Box<dyn Fn(OpenRequest)>>;
@@ -88,6 +149,51 @@ pub fn open_requested(request: OpenRequest) {
     if !taken {
         PENDING_OPEN.with(|p| *p.borrow_mut() = Some(request));
     }
+}
+
+/// The request code of an overwrite's confirmation.
+pub const REQUEST_OVERWRITE: i32 = 104;
+
+/// Told a confirmation's answer: its request code, whether it went through.
+pub type OnRequestResult = Box<dyn Fn(i32, bool)>;
+
+thread_local! {
+    static ON_RESULT: RefCell<Option<OnRequestResult>> = const { RefCell::new(None) };
+}
+
+/// Told the answer to a confirmation the system asked (its request code, whether it went through).
+pub fn set_on_request_result(f: Option<OnRequestResult>) {
+    ON_RESULT.with(|c| *c.borrow_mut() = f);
+}
+
+/// On the UI thread: the system's confirmation `code` was answered.
+pub fn request_result(code: i32, ok: bool) {
+    ON_RESULT.with(|c| {
+        if let Some(f) = c.borrow().as_ref() {
+            f(code, ok)
+        }
+    });
+    media_changed();
+}
+
+type OnTransfer = Option<Box<dyn Fn(String)>>;
+
+thread_local! {
+    static ON_TRANSFER: RefCell<OnTransfer> = const { RefCell::new(None) };
+}
+
+/// Told when a send through AirLink changed (its transfer id).
+pub fn set_on_transfer_changed(f: impl Fn(String) + 'static) {
+    ON_TRANSFER.with(|c| *c.borrow_mut() = Some(Box::new(f)));
+}
+
+/// On the UI thread: AirLink's transfer `id` changed.
+pub fn transfer_changed(id: String) {
+    ON_TRANSFER.with(|c| {
+        if let Some(f) = c.borrow().as_ref() {
+            f(id)
+        }
+    });
 }
 
 pub fn set_on_media_changed(f: impl Fn() + 'static) {

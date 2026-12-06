@@ -1,0 +1,10 @@
+[package]
+name = "plyg-mpv"
+description = "libmpv for plyGround's apps: the client API loaded at run time, events on a thread of its own"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+libloading = "0.8"

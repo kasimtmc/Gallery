@@ -41,6 +41,19 @@ impl Bridge for NotReady {
     }
     fn open_external(&self, _: &MediaItem) {}
     fn share_opened(&self) {}
+    fn airlink_status(&self) -> Option<gallery_index::airlink::AirLinkStatus> {
+        None
+    }
+    fn send_to_computer(&self, _: &[MediaItem], _: Option<&str>) {}
+    fn set_shown(&self, _: &[super::Shown]) {}
+    fn airlink_transfer(&self, _: &str) -> Option<gallery_index::airlink::Transfer> {
+        None
+    }
+    fn cancel_transfer(&self, _: &str) {}
+    fn save_copy(&self, _: &MediaItem, _: &Path, _: &str) -> Option<i64> {
+        None
+    }
+    fn overwrite(&self, _: &MediaItem, _: &Path) {}
     fn share(&self, _: &[MediaItem]) {}
     fn set_favorite(&self, _: &[MediaItem], _: bool) {}
     fn trash(&self, _: &[MediaItem], _: bool) {}
@@ -131,6 +144,58 @@ impl Bridge for Android {
         self.rows_call(c"deleteForever", c"([B)V", items, None);
     }
 
+    fn airlink_status(&self) -> Option<gallery_index::airlink::AirLinkStatus> {
+        let text = self.call(c"airlinkStatus", c"()[B", |env, obj, m| env.utf8(env.call_object(obj, m, &[])?.object()))?;
+        gallery_index::airlink::parse_status(&text)
+    }
+
+    fn send_to_computer(&self, items: &[MediaItem], device: Option<&str>) {
+        let rows = super::action_rows(items);
+        let device = device.unwrap_or("").to_string();
+        self.call(c"sendToComputer", c"([B[B)V", |env, obj, m| {
+            let (r, d) = (env.new_bytes(rows.as_bytes())?, env.new_bytes(device.as_bytes())?);
+            env.call_void(obj, m, &[jvalue::from(r.object()), jvalue::from(d.object())]).then_some(())
+        });
+    }
+
+    fn airlink_transfer(&self, id: &str) -> Option<gallery_index::airlink::Transfer> {
+        let text = self.call(c"airlinkTransfer", c"([B)[B", |env, obj, m| {
+            let i = env.new_bytes(id.as_bytes())?;
+            env.utf8(env.call_object(obj, m, &[jvalue::from(i.object())])?.object())
+        })?;
+        gallery_index::airlink::parse_transfer(&text)
+    }
+
+    fn cancel_transfer(&self, id: &str) {
+        self.call(c"cancelTransfer", c"([B)V", |env, obj, m| {
+            let i = env.new_bytes(id.as_bytes())?;
+            env.call_void(obj, m, &[jvalue::from(i.object())]).then_some(())
+        });
+    }
+
+    fn set_shown(&self, shown: &[super::Shown]) {
+        let rows = super::shown_rows(shown);
+        self.call(c"setShown", c"([B)V", |env, obj, m| {
+            let r = env.new_bytes(rows.as_bytes())?;
+            env.call_void(obj, m, &[jvalue::from(r.object())]).then_some(())
+        });
+    }
+
+    fn save_copy(&self, src: &MediaItem, temp: &Path, name: &str) -> Option<i64> {
+        self.call(c"saveCopy", c"(J[B[B)J", |env, obj, m| {
+            let (t, n) = (env.new_bytes(temp.to_string_lossy().as_bytes())?, env.new_bytes(name.as_bytes())?);
+            env.call_long(obj, m, &[jvalue::from(src.id), jvalue::from(t.object()), jvalue::from(n.object())])
+        })
+        .filter(|&id| id >= 0)
+    }
+
+    fn overwrite(&self, src: &MediaItem, temp: &Path) {
+        self.call(c"overwrite", c"(J[B)V", |env, obj, m| {
+            let t = env.new_bytes(temp.to_string_lossy().as_bytes())?;
+            env.call_void(obj, m, &[jvalue::from(src.id), jvalue::from(t.object())]).then_some(())
+        });
+    }
+
     fn share_opened(&self) {
         self.call(c"shareOpened", c"()V", |env, obj, m| env.call_void(obj, m, &[]).then_some(()));
     }
@@ -166,11 +231,11 @@ pub extern "system" fn Java_com_plyg_airgallery_GalleryBridge_nativeMediaChanged
 pub extern "system" fn Java_com_plyg_airgallery_GalleryBridge_nativeRequestResult(
     _: *mut JNIEnv,
     _: jclass,
-    _request: i32,
-    _ok: u8,
+    request: i32,
+    ok: u8,
 ) {
-    // Task 8: the system's confirmations (trash, delete, favorite) report here.
-    super::media_changed();
+    // The system's confirmations (trash, delete, favorite, overwrite) report here.
+    super::request_result(request, ok != 0);
 }
 
 #[unsafe(no_mangle)]
@@ -189,4 +254,45 @@ pub extern "system" fn Java_com_plyg_airgallery_GalleryBridge_nativeOpenFile(
     let env = unsafe { Env::from_raw(env) };
     let (Some(path), Some(mime)) = (env.utf8(path), env.utf8(mime)) else { return };
     super::open_requested(super::OpenRequest::File { path: PathBuf::from(path), mime });
+}
+
+/// FFmpeg's Java VM, once (plyg-mpv: av_jni_set_java_vm).
+pub fn prepare_video() {
+    static DONE: std::sync::Once = std::sync::Once::new();
+    DONE.call_once(|| {
+        if let Some(a) = ANDROID.get() {
+            // SAFETY: Vm is a transparent wrapper of JNI's `JavaVM *`.
+            let raw: *mut std::ffi::c_void = unsafe { std::mem::transmute::<Vm, *mut std::ffi::c_void>(a.vm) };
+            plyg_mpv::set_java_vm(raw);
+        }
+    });
+}
+
+#[link(name = "log")]
+unsafe extern "C" {
+    fn __android_log_write(priority: i32, tag: *const std::ffi::c_char, text: *const std::ffi::c_char) -> i32;
+}
+
+/// A line in logcat (tag "gallery", info).
+pub fn log(text: &str) {
+    let text = std::ffi::CString::new(text.replace('\0', "")).unwrap_or_default();
+    // SAFETY: liblog's function with NUL-terminated strings.
+    unsafe { __android_log_write(4, c"gallery".as_ptr(), text.as_ptr()) };
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_plyg_airgallery_GalleryBridge_nativeOpenVideo(env: *mut JNIEnv, _: jclass, fd: i32, name: JObject) {
+    // SAFETY: the env of this native call.
+    let env = unsafe { Env::from_raw(env) };
+    let title = env.utf8(name).unwrap_or_default();
+    super::open_requested(super::OpenRequest::Video { source: format!("fdclose://{fd}"), title });
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_plyg_airgallery_GalleryBridge_nativeTransferChanged(env: *mut JNIEnv, _: jclass, id: JObject) {
+    // SAFETY: the env of this native call.
+    let env = unsafe { Env::from_raw(env) };
+    if let Some(id) = env.utf8(id) {
+        super::transfer_changed(id);
+    }
 }

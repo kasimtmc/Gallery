@@ -4,6 +4,7 @@
 #![allow(non_snake_case)]
 
 pub mod platform;
+pub mod player;
 pub mod state;
 pub mod thumbs;
 pub mod ui;

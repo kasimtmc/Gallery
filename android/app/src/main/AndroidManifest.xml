@@ -17,6 +17,19 @@
         android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="32" />
 
+    <!-- AirLink's API (docs/airlink-contract.md): declared here too, so it exists whichever of the two is installed
+         first; signature-level, so only apps signed with the same key hold it. -->
+    <permission
+        android:name="com.plyg.permission.AIRLINK_API"
+        android:protectionLevel="signature" />
+    <uses-permission android:name="com.plyg.permission.AIRLINK_API" />
+    <queries>
+        <provider android:authorities="com.plyg.airlink.api" />
+        <intent>
+            <action android:name="com.plyg.airlink.action.SEND_TO_DEVICE" />
+        </intent>
+    </queries>
+
     <application
         android:enableOnBackInvokedCallback="true"
         android:icon="@mipmap/ic_launcher"
@@ -50,5 +63,11 @@
                 <data android:mimeType="video/*" />
             </intent-filter>
         </activity>
+        <!-- What Gallery shows now, for AirLink's fling (docs/airlink-contract.md §3). -->
+        <provider
+            android:name=".AirLinkShownProvider"
+            android:authorities="com.plyg.airgallery.airlink"
+            android:exported="true"
+            android:permission="com.plyg.permission.AIRLINK_API" />
     </application>
 </manifest>

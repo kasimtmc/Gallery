@@ -1,0 +1,36 @@
+//! Gallery's photo editing, free of any platform: an edit is an [`EditStack`] (one value per tool), and [`render`]
+//! makes the picture of it — the editor's preview (from a smaller source) and the saved photo (full size) go
+//! through the same code, so what is saved is what was seen.
+
+mod color;
+mod crop;
+mod export;
+mod geometry;
+mod history;
+mod stack;
+
+pub use export::{Error, QUALITY, export, load_oriented, read_orientation};
+pub use crop::{Corner, centered_crop, move_corner};
+pub use geometry::straighten_scale;
+pub use history::History;
+pub use stack::{Adjust, EditStack, Filter, Rect01, Tool};
+
+use image::{RgbaImage, imageops};
+
+/// `src` edited by `stack`; no bigger than `max_side` on its longer side if given.
+pub fn render(src: &RgbaImage, stack: &EditStack, max_side: Option<u32>) -> RgbaImage {
+    let mut img = if stack.has_geometry() { geometry::apply(src, stack) } else { src.clone() };
+    if let Some(max) = max_side {
+        let (w, h) = img.dimensions();
+        if w.max(h) > max {
+            let s = max as f32 / w.max(h) as f32;
+            let (nw, nh) = (((w as f32 * s).round() as u32).max(1), ((h as f32 * s).round() as u32).max(1));
+            img = imageops::resize(&img, nw, nh, imageops::FilterType::Triangle);
+        }
+    }
+    let filter = stack.filter.map(|f| (f, stack.filter_strength));
+    color::apply_color(&mut img, &stack.adjust, filter);
+    color::apply_vignette(&mut img, stack.adjust.vignette);
+    color::apply_sharpness(&mut img, stack.adjust.sharpness);
+    img
+}

@@ -93,6 +93,24 @@ impl Bridge for Desktop {
     fn trash(&self, _: &[MediaItem], _: bool) {}
     fn delete_forever(&self, _: &[MediaItem]) {}
     fn share_opened(&self) {}
+    fn airlink_status(&self) -> Option<gallery_index::airlink::AirLinkStatus> {
+        None
+    }
+    fn send_to_computer(&self, _: &[MediaItem], _: Option<&str>) {}
+    fn set_shown(&self, _: &[super::Shown]) {}
+    fn airlink_transfer(&self, _: &str) -> Option<gallery_index::airlink::Transfer> {
+        None
+    }
+    fn cancel_transfer(&self, _: &str) {}
+    fn save_copy(&self, src: &MediaItem, temp: &Path, name: &str) -> Option<i64> {
+        let out = Path::new(&src.path).with_file_name(name);
+        std::fs::copy(temp, &out).ok()?;
+        Some(hash_of(&out))
+    }
+    fn overwrite(&self, src: &MediaItem, temp: &Path) {
+        let ok = std::fs::copy(temp, &src.path).is_ok();
+        super::request_result(super::REQUEST_OVERWRITE, ok);
+    }
     fn open_external(&self, item: &MediaItem) {
         let _ = std::process::Command::new("xdg-open").arg(&item.path).spawn();
     }

@@ -38,6 +38,9 @@ android {
         }
     }
 
+    // libmpv and FFmpeg (scripts/build-libmpv-android.sh puts them here; not in git).
+    sourceSets["main"].jniLibs.srcDir("libs")
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

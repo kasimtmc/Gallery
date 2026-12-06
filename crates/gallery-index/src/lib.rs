@@ -6,6 +6,7 @@ pub mod rows;
 pub mod selection;
 pub mod thumbs;
 pub mod viewer;
+pub mod airlink;
 pub mod exif;
 pub mod model;
 

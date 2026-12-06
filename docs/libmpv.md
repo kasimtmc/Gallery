@@ -1,0 +1,35 @@
+# libmpv on Android
+
+Gallery's video player is libmpv (with FFmpeg), built for arm64-v8a by `scripts/build-libmpv-android.sh` with
+[mpv-android](https://github.com/mpv-android/mpv-android)'s build scripts. The `.so` files land in
+`android/app/libs/arm64-v8a/` and are not in git: run the script once after cloning (about 5 minutes, ~3 GB in
+`build-libmpv/`).
+
+```bash
+sudo pacman -S --needed meson nasm gperf     # once (plus autoconf, automake, libtool, pkg-config, a JDK)
+MPV_ANDROID_COMMIT=1d3d90ab7c4f5f2e8939f90855b0ba56722851e3 scripts/build-libmpv-android.sh
+```
+
+The script leaves mpv-android's SDK step out (it would install packages into the SDK) and uses the NDK already
+there (29.0.14206865) in place of the one mpv-android pins (r30).
+
+## Versions of the first build (2026-12-06)
+
+| Part | Version |
+|---|---|
+| mpv-android (scripts) | 1d3d90ab7c4f5f2e8939f90855b0ba56722851e3 |
+| mpv | 2a106158fb0ff3a2080dbb489c681fa5c2af488b |
+| FFmpeg | n9.1 (74e4393595cf2b5857f0da925c4e0dd74ea306e5) |
+| libplacebo | 7454763c2367bc177e4ce514e02eaa3d494cb30e |
+| libass | 841c52561c39df6767e3948efa8e5307efb11f1f |
+| dav1d | 1a368347e480004ee4b1edd38e4ac1cef509b5b9 |
+| freetype2 | 37515cf56ba3349656049edbed89ffc6f6466f2d |
+| others | mpv-android's `depinfo.sh` pins (mbedtls 3.6.8, harfbuzz 15.2.0, fribidi 1.0.18, libxml2 2.15.4, …) |
+
+mpv, libplacebo, libass and dav1d are cloned at their newest commit by mpv-android's scripts; the table is what was
+built. `build-libmpv/versions.txt` has the commits of the last build.
+
+## License
+
+FFmpeg is built with `--enable-gpl --enable-version3`, mpv with its GPL parts: the result is GPLv3-or-later, which
+Gallery's license (GPL-3.0-or-later) takes.

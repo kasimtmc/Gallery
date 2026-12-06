@@ -42,6 +42,18 @@ pub fn FilteredGrid(library: Library, filter: Filter, columns: MutableState<u32>
             selection.set(s);
         }
     });
+    // AirLink's fling sends the selection.
+    let ids_now = selection.get().ids();
+    let shown_items = items.clone();
+    LaunchedEffect(ids_now.clone(), async {
+        let shown: Vec<crate::platform::Shown> = shown_items
+            .iter()
+            .filter(|i| ids_now.contains(&i.id))
+            .cloned()
+            .map(crate::platform::Shown::Media)
+            .collect();
+        crate::platform::bridge().set_shown(&shown);
+    });
     BackHandler(enabled = selection.get().is_active(), on_back = || selection.set(Selection::default()));
     if order.is_empty() {
         Box(
@@ -68,6 +80,7 @@ pub fn FilteredGrid(library: Library, filter: Filter, columns: MutableState<u32>
                 SelectionBar(
                     selected.clone(),
                     filter == Filter::Trash,
+                    library.airlink.clone(),
                     Rc::new(move || sel.set(Selection::default())),
                     modifier = Modifier.align(Alignment::BottomCenter),
                 );

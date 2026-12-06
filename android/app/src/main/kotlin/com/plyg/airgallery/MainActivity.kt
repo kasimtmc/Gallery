@@ -21,7 +21,7 @@ class MainActivity : KompozActivity() {
     @Deprecated("Activity's own result path (KompozActivity is a plain Activity)")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         @Suppress("DEPRECATION") super.onActivityResult(requestCode, resultCode, data)
-        GalleryBridge.activityResult(requestCode, resultCode)
+        GalleryBridge.activityResult(requestCode, resultCode, data)
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {

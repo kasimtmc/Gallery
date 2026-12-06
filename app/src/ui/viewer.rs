@@ -3,7 +3,6 @@
 //! it (a delete), it stays on the same item, or the next one; it closes when none is left.
 
 use crate::Res;
-use crate::platform::bridge;
 use crate::state::Library;
 use crate::thumbs::{ThumbState, remember_thumbnail};
 use crate::ui::info_sheet::InfoSheet;
@@ -16,7 +15,14 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 #[kompozable]
-pub fn Viewer(library: Library, ids: Arc<[i64]>, start: usize, on_close: Rc<dyn Fn()>) {
+pub fn Viewer(
+    library: Library,
+    ids: Arc<[i64]>,
+    start: usize,
+    on_close: Rc<dyn Fn()>,
+    on_play: Rc<dyn Fn(MediaItem)>,
+    on_edit: Rc<dyn Fn(MediaItem)>,
+) {
     // (keyed: another app may open something else while the viewer is up)
     let opened = (Arc::as_ptr(&ids) as *const u8 as usize, start);
     let shown = remember_keyed(opened, || mutable_state_of(ids.clone()));
@@ -58,10 +64,17 @@ pub fn Viewer(library: Library, ids: Arc<[i64]>, start: usize, on_close: Rc<dyn 
     });
     let current: Option<MediaItem> =
         shown.get().get(pager.current_page() as usize).and_then(|id| by_id.get(id)).map(|&x| library.items[x].clone());
+    // AirLink's fling sends what is on screen.
+    let shown_now = current.clone();
+    LaunchedEffect(current.as_ref().map(|i| i.id), async {
+        let shown: Vec<crate::platform::Shown> = shown_now.iter().cloned().map(crate::platform::Shown::Media).collect();
+        crate::platform::bridge().set_shown(&shown);
+    });
+    DisposableEffect((), || on_dispose(|| crate::platform::bridge().set_shown(&[])));
     Box(
         modifier = Modifier.fill_max_size().background(Color::Black),
         content = move || {
-            let (by_id, items) = (by_id.clone(), library.items.clone());
+            let (by_id, items, on_play) = (by_id.clone(), library.items.clone(), on_play.clone());
             HorizontalPager(
                 pager.clone(),
                 modifier = Modifier.fill_max_size(),
@@ -79,7 +92,7 @@ pub fn Viewer(library: Library, ids: Arc<[i64]>, start: usize, on_close: Rc<dyn 
                     };
                     match items[x].kind {
                         MediaKind::Image => PhotoPage(items[x].clone(), toggle),
-                        MediaKind::Video => VideoPage(items[x].clone(), toggle),
+                        MediaKind::Video => VideoPage(items[x].clone(), toggle, on_play.clone()),
                     }
                 },
             );
@@ -90,7 +103,7 @@ pub fn Viewer(library: Library, ids: Arc<[i64]>, start: usize, on_close: Rc<dyn 
             if bars.get()
                 && let Some(item) = current.clone()
             {
-                crate::ui::actions::ViewerBar(item, modifier = Modifier.align(Alignment::BottomCenter));
+                crate::ui::actions::ViewerBar(item, library.airlink.clone(), on_edit.clone(), modifier = Modifier.align(Alignment::BottomCenter));
             }
             if info.get()
                 && let Some(item) = current.clone()
@@ -176,7 +189,7 @@ fn PhotoPage(item: MediaItem, on_tap: Rc<dyn Fn()>) {
 }
 
 #[kompozable]
-fn VideoPage(item: MediaItem, on_tap: Rc<dyn Fn()>) {
+fn VideoPage(item: MediaItem, on_tap: Rc<dyn Fn()>, on_play: Rc<dyn Fn(MediaItem)>) {
     let thumb = remember_thumbnail(item.clone(), 512);
     let play = item.clone();
     Box(
@@ -193,7 +206,7 @@ fn VideoPage(item: MediaItem, on_tap: Rc<dyn Fn()>) {
             }
             let play = play.clone();
             FilledIconButton(
-                on_click = move || bridge().open_external(&play),
+                on_click = move || on_play(play.clone()),
                 modifier = Modifier.size(72.dp()),
                 content = || {
                     VectorIcon(

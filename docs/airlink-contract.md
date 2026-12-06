@@ -1,0 +1,124 @@
+# AirLink ↔ plyGround apps: the Android contract (v1)
+
+Written by Gallery (2026-12-06) for the AirLink session to build AirLink's side. Gallery, Player and File Manager
+(plyGround's apps) use it; nothing in it changes how AirLink works with any other app (system and third-party
+galleries, music players, file managers keep exactly today's behaviour).
+
+Package ids: AirLink `com.plyg.airlink`; Gallery `com.plyg.airgallery` (Player and File Manager later).
+
+## 0. Protection
+
+AirLink declares a permission all three parts below are guarded by:
+
+```xml
+<permission
+    android:name="com.plyg.permission.AIRLINK_API"
+    android:protectionLevel="signature" />
+```
+
+plyGround's apps are signed with AirLink's release key (`airlink-release.jks`; debug builds with this machine's debug
+key, also shared), so they get it; no other app does. Apps declare `<uses-permission android:name="com.plyg.permission.AIRLINK_API" />`.
+
+Every part carries a version so an app can tell an old AirLink: the status provider's `api_version` column
+(this document: **1**). An app that finds no provider, or a lower version, hides what needs it.
+
+## 1. Send to a computer (an app's "Send to computer" button)
+
+An exported activity of AirLink, invisible (as ShareReceiverActivity), guarded by the permission:
+
+| | |
+|---|---|
+| Action | `com.plyg.airlink.action.SEND_TO_DEVICE` |
+| Data | `Intent.EXTRA_STREAM`: one `Uri` (or `ArrayList<Uri>` with `ACTION`… same action; AirLink reads both), `content://` uris the caller grants read on (`FLAG_GRANT_READ_URI_PERMISSION`, `ClipData` set for several) |
+| `com.plyg.airlink.extra.DEVICE_ID` | optional `String`: a device id from the status provider (§2). Missing: AirLink's fling target (the computer last used, today's rule) |
+| `com.plyg.airlink.extra.FROM_FLING` | optional `boolean`: AirLink behaves as for a fling (its short buzz, its "sent to …" note) |
+
+AirLink copies the files while it holds the grant (as ShareReceiverActivity's fling path does) and sends them. The
+result is reported by AirLink as today (its notification / transfer list); the caller gets `RESULT_OK` if AirLink took
+the files, `RESULT_CANCELED` with `com.plyg.airlink.extra.ERROR` (`String`: `no_device`, `device_offline`,
+`not_paired`, `read_failed`) if not — the caller may start it with `startActivityForResult`.
+
+## 2. Status
+
+A content provider of AirLink, authority `com.plyg.airlink.api`, read-only, guarded by the permission
+(`android:readPermission`).
+
+`content://com.plyg.airlink.api/status` — one row:
+
+| Column | Type | |
+|---|---|---|
+| `api_version` | int | 1 |
+| `fling_enabled` | int (0/1) | the user's fling setting (FlingDetector.enabled) |
+| `fling_target` | string or null | the device id flings go to now |
+
+`content://com.plyg.airlink.api/devices` — one row per paired computer:
+
+| Column | Type | |
+|---|---|---|
+| `id` | string | AirLink's id of the device (what DEVICE_ID takes) |
+| `name` | string | as AirLink shows it |
+| `platform` | string | `linux` / `windows` |
+| `online` | int (0/1) | reachable now |
+| `takes_fling` | int (0/1) | the device's own fling setting |
+
+AirLink notifies `content://com.plyg.airlink.api/` (`ContentResolver.notifyChange`) when any of it changes, so an
+app can keep its "Send to computer" list current.
+
+## 3. Fling while a plyGround app is on screen
+
+AirLink keeps detecting flings itself (one detector, one setting: FlingDetector). Today, with another app on screen,
+ForegroundContent reads that app's screen through the accessibility service. For **plyGround's apps only**
+(`com.plyg.airgallery`, later Player's and File Manager's), AirLink asks the app instead of reading its screen:
+
+`content://<app package>.airlink/shown` (Gallery: `content://com.plyg.airgallery.airlink/shown`), a provider of
+the app, exported, guarded by the same permission (AirLink holds it as the declaring app). Its rows: what the app
+shows now, one row per item:
+
+| Column | Type | |
+|---|---|---|
+| `uri` | string | a `content://` uri AirLink can read: a MediaStore uri (AirLink has media access), or one of the app's provider (`content://com.plyg.airgallery.airlink/file/<n>`, served by the same provider's `openFile`, for an item not in MediaStore) |
+| `mime` | string | |
+| `name` | string | the file's name |
+
+No rows: nothing to send (AirLink says so, as today). Gallery's rows: the selection if there is one, else the photo or
+video open in the viewer/player, else nothing (a grid alone sends nothing).
+
+Order in ForegroundContent for a plyGround app: this provider first; if it isn't there (an old app), today's path.
+Every other app: unchanged.
+
+## 3a. A send's progress (v1.1, asked by Gallery 2026-12-06)
+
+Kasim wants a send's progress shown while it runs: in AirLink's notification and in the app's own bar.
+
+- **AirLink's notification:** a send started through §1 shows AirLink's transfer notification with its progress (as
+  AirLink's own sends do), whether or not `FROM_FLING`.
+- **The transfer's id:** `RESULT_OK` of §1 carries `com.plyg.airlink.extra.TRANSFER_ID` (`String`).
+- **Its progress:** `content://com.plyg.airlink.api/transfers/<id>` (same permission), one row:
+
+| Column | Type | |
+|---|---|---|
+| `id` | string | |
+| `device_id` | string | where it goes |
+| `name` | string | the file being sent now |
+| `files_done`, `files_total` | int | |
+| `bytes_done`, `bytes_total` | long | `bytes_total` 0 while unknown |
+| `state` | string | `queued`, `running`, `done`, `failed`, `cancelled` |
+| `error` | string or null | why it failed |
+
+  AirLink notifies that uri on change (at most ~4 times a second while running, and once at the end). A finished
+  transfer's row stays readable for a minute. Unknown id: no row.
+- **Cancel (optional):** action `com.plyg.airlink.action.CANCEL_TRANSFER` with `TRANSFER_ID`, same protection as §1.
+
+`api_version` becomes **2** once these are there; an app reading 1 shows no progress (AirLink's notification only).
+
+## 4. Later (not in v1)
+
+A channel between paired devices for apps' own messages (Gallery's AI jobs run on the computer's Gallery). Designed
+with Gallery's desktop version.
+
+## Testing it
+
+Gallery's side lands after AirLink ships v1; until then Gallery hides "Send to computer". A quick check of AirLink's
+side without Gallery: `adb shell content query --uri content://com.plyg.airlink.api/status` (from a shell, which
+doesn't hold the permission, it is refused — run it from an app signed with the key, or temporarily from AirLink's
+own debug build).
