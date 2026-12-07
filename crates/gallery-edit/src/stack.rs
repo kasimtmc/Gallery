@@ -115,6 +115,8 @@ pub struct EditStack {
     pub filter: Option<Filter>,
     /// 0..=1 of the filter.
     pub filter_strength: f32,
+    /// The frame or caption drawn over the picture (by the app: `render` leaves it out).
+    pub watermark: Option<crate::Watermark>,
 }
 
 impl Default for EditStack {
@@ -128,6 +130,7 @@ impl Default for EditStack {
             adjust: Adjust::default(),
             filter: None,
             filter_strength: 1.0,
+            watermark: None,
         }
     }
 }
@@ -141,6 +144,7 @@ impl EditStack {
             && self.straighten == 0.0
             && self.adjust.is_identity()
             && (self.filter.is_none() || self.filter_strength == 0.0)
+            && self.watermark.is_none()
     }
 
     pub fn has_geometry(&self) -> bool {

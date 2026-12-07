@@ -78,12 +78,14 @@ pub fn ToolTile(
 /// The sections: their names in a row, the chosen one in an accent pill.
 #[kompozable]
 pub fn SectionStrip(names: Vec<String>, chosen: usize, on_choose: Rc<dyn Fn(usize)>) {
+    // (sideways scrolling where they don't all fit)
     Row(
         modifier = Modifier
             .fill_max_width()
             .window_insets_padding(WindowInsets::navigation_bars())
+            .horizontal_scroll(&remember_scroll_state())
             .padding_hv(8.dp(), 10.dp()),
-        horizontal_arrangement = Arrangement::SpaceEvenly,
+        horizontal_arrangement = Arrangement::spaced_by(4.dp()),
         vertical_alignment = Alignment::CenterVertically,
         content = move || {
             for (i, name) in names.iter().enumerate() {
@@ -102,6 +104,8 @@ pub fn SectionStrip(names: Vec<String>, chosen: usize, on_choose: Rc<dyn Fn(usiz
                                 name.clone(),
                                 color = if on { Color::Black } else { Color::White.copy(alpha = 0.75) },
                                 style = MaterialTheme::typography().title_medium,
+                                max_lines = 1,
+                                soft_wrap = false,
                             )
                         }
                     },

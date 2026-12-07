@@ -67,7 +67,12 @@ pub fn has_clear_parts(img: &RgbaImage) -> bool {
 /// `img` (an edit's base: the photo, or what an AI tool made of it) edited by `stack`, written to `out`: a JPEG with
 /// `exif_from`'s EXIF, or a PNG if it has see-through parts (`out`'s extension is the caller's).
 pub fn export_image(img: &RgbaImage, exif_from: &Path, stack: &EditStack, out: &Path) -> Result<(), Error> {
-    let img = render(img, stack, None);
+    write_image(render(img, stack, None), exif_from, out)
+}
+
+/// A finished picture written to `out`: a JPEG with `exif_from`'s EXIF (its orientation 1), or a PNG if it has
+/// see-through parts.
+pub fn write_image(img: RgbaImage, exif_from: &Path, out: &Path) -> Result<(), Error> {
     let tmp = out.with_extension("part");
     if has_clear_parts(&img) {
         img.save_with_format(&tmp, image::ImageFormat::Png)?;

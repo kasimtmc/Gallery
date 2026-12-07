@@ -4,6 +4,7 @@
 #![allow(non_snake_case)]
 
 pub mod downloads;
+pub mod gfonts;
 pub mod perf;
 pub mod pins;
 pub mod places;
@@ -13,6 +14,7 @@ pub mod search;
 pub mod state;
 pub mod thumbs;
 pub mod ui;
+pub mod watermark;
 
 use kompoz::prelude::*;
 

@@ -13,6 +13,8 @@ pub struct ExifInfo {
     pub exposure: Option<String>,
     pub iso: Option<u32>,
     pub focal_mm: Option<f32>,
+    /// The focal length as on a 35 mm camera (what phones write as "23mm").
+    pub focal_35mm: Option<u32>,
     /// Latitude and longitude, decimal degrees (south and west negative).
     pub gps: Option<(f64, f64)>,
 }
@@ -61,6 +63,7 @@ pub fn read_exif(path: &Path) -> Option<ExifInfo> {
         exposure,
         iso,
         focal_mm: ratio(Tag::FocalLength),
+        focal_35mm: exif.get_field(Tag::FocalLengthIn35mmFilm, In::PRIMARY).and_then(|f| f.value.get_uint(0)).filter(|&v| v > 0),
         gps,
     };
     (info != ExifInfo::default()).then_some(info)

@@ -278,6 +278,11 @@ impl Bridge for Android {
             .unwrap_or_else(std::env::temp_dir)
     }
 
+    fn device_name(&self) -> Option<(String, String)> {
+        let s = self.call(c"deviceName", c"()[B", |env, obj, m| env.utf8(env.call_object(obj, m, &[])?.object()))?;
+        let (code, sold) = s.split_once('\t')?;
+        Some((code.to_string(), sold.to_string()))
+    }
     fn data_dir(&self) -> PathBuf {
         self.call(c"filesDir", c"()[B", |env, obj, m| env.utf8(env.call_object(obj, m, &[])?.object()))
             .map(PathBuf::from)

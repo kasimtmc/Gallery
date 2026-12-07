@@ -9,13 +9,15 @@ mod geometry;
 mod history;
 mod stack;
 pub mod video;
+pub mod watermark;
 
-pub use export::{Error, QUALITY, export, export_image, has_clear_parts, load_oriented, read_orientation};
+pub use export::{Error, QUALITY, export, export_image, has_clear_parts, load_oriented, read_orientation, write_image};
 pub use crop::{Corner, centered_crop, move_corner};
 pub use geometry::straighten_scale;
 pub use history::History;
 pub use stack::{Adjust, EditStack, Filter, Rect01, Tool};
 pub use color::apply_color;
+pub use watermark::Watermark;
 
 use image::{RgbaImage, imageops};
 

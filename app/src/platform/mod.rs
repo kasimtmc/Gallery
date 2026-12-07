@@ -89,6 +89,11 @@ pub trait Bridge: Send + Sync {
     fn country_name(&self, code: &str) -> String {
         code.to_string()
     }
+    /// This device's make and model as EXIF writes it ("Xiaomi 24030PN60G"), and its name as sold ("Xiaomi 14
+    /// Ultra"), if known.
+    fn device_name(&self) -> Option<(String, String)> {
+        None
+    }
     /// The system's "use as" (wallpaper, contact photo…) for a photo.
     fn set_as(&self, _item: &MediaItem) {}
 }

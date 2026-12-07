@@ -741,6 +741,17 @@ object GalleryBridge {
     /** The app's own lasting files (what the user chose: pinned albums). */
     fun filesDir(): ByteArray = activity.filesDir.absolutePath.toByteArray()
 
+    /** This phone's make and model code, then its name as sold ("Xiaomi 14 Ultra"; the model code if none), a tab between. */
+    fun deviceName(): ByteArray {
+        val sold = try {
+            val get = Class.forName("android.os.SystemProperties").getMethod("get", String::class.java)
+            listOf("ro.product.marketname", "ro.product.vendor.marketname").map { get.invoke(null, it) as String }.firstOrNull { it.isNotBlank() }
+        } catch (e: Exception) { null }
+        val model = android.os.Build.MODEL
+        val code = if (model.startsWith(android.os.Build.MANUFACTURER, ignoreCase = true)) model else "${android.os.Build.MANUFACTURER} $model"
+        return "$code\t${sold ?: model}".toByteArray()
+    }
+
     @JvmStatic private external fun nativeInit(bridge: GalleryBridge)
     @JvmStatic private external fun nativeMediaChanged()
     @JvmStatic private external fun nativeRequestResult(requestCode: Int, ok: Boolean)
