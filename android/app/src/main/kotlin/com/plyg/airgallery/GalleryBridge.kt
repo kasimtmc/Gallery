@@ -43,6 +43,7 @@ object GalleryBridge {
     /** Back in front: read the library again (what changed while away, a permission changed in the settings). */
     fun resumed() {
         if (!::activity.isInitialized) return
+        askLocationOnce()
         lastPermission = permissionState()
         nativeMediaChanged()
     }
@@ -105,6 +106,24 @@ object GalleryBridge {
         return if (granted(Manifest.permission.READ_EXTERNAL_STORAGE)) 2 else 0
     }
 
+    /** Photos' places need ACCESS_MEDIA_LOCATION: asked for once if the media access was given without it. */
+    private fun askLocationOnce() {
+        if (permissionState() != 2) return
+        if (activity.checkSelfPermission(Manifest.permission.ACCESS_MEDIA_LOCATION) == PackageManager.PERMISSION_GRANTED) return
+        val prefs = activity.getSharedPreferences("gallery", android.content.Context.MODE_PRIVATE)
+        if (prefs.getBoolean("asked_location", false)) return
+        prefs.edit().putBoolean("asked_location", true).apply()
+        activity.runOnUiThread { activity.requestPermissions(arrayOf(Manifest.permission.ACCESS_MEDIA_LOCATION), 2) }
+    }
+
+    /** Whether photos' places can be read. */
+    fun hasLocation(): Boolean =
+        activity.checkSelfPermission(Manifest.permission.ACCESS_MEDIA_LOCATION) == PackageManager.PERMISSION_GRANTED
+
+    /** A country's name in the phone's language ("TR" → "Türkiye"). */
+    fun countryName(code: ByteArray): ByteArray =
+        java.util.Locale("", String(code)).getDisplayCountry(java.util.Locale.getDefault()).toByteArray()
+
     fun requestPermission() {
         val prefs = activity.getSharedPreferences("gallery", android.content.Context.MODE_PRIVATE)
         val main = if (android.os.Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_IMAGES
@@ -119,10 +138,11 @@ object GalleryBridge {
         prefs.edit().putBoolean("asked", true).apply()
         val wanted = when {
             android.os.Build.VERSION.SDK_INT >= 34 -> arrayOf(Manifest.permission.READ_MEDIA_IMAGES,
-                Manifest.permission.READ_MEDIA_VIDEO, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
+                Manifest.permission.READ_MEDIA_VIDEO, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED,
+                Manifest.permission.ACCESS_MEDIA_LOCATION)
             android.os.Build.VERSION.SDK_INT >= 33 -> arrayOf(Manifest.permission.READ_MEDIA_IMAGES,
-                Manifest.permission.READ_MEDIA_VIDEO)
-            else -> arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+                Manifest.permission.READ_MEDIA_VIDEO, Manifest.permission.ACCESS_MEDIA_LOCATION)
+            else -> arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.ACCESS_MEDIA_LOCATION)
         }
         activity.runOnUiThread { activity.requestPermissions(wanted, 1) }
     }

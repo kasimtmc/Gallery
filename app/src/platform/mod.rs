@@ -58,6 +58,14 @@ pub trait Bridge: Send + Sync {
     fn set_shown(&self, shown: &[Shown]);
     /// Opens the item in another app (a video in the system's player until Gallery has its own).
     fn open_external(&self, item: &MediaItem);
+    /// Whether photos' places (their GPS) can be read.
+    fn has_location(&self) -> bool {
+        true
+    }
+    /// A country's name in the UI's language (ISO 3166 code in).
+    fn country_name(&self, code: &str) -> String {
+        code.to_string()
+    }
     /// The system's "use as" (wallpaper, contact photo…) for a photo.
     fn set_as(&self, _item: &MediaItem) {}
 }

@@ -9,6 +9,7 @@ pub mod viewer;
 pub mod airlink;
 pub mod exif;
 pub mod model;
+pub mod places;
 
 pub use grid::*;
 pub use group::*;

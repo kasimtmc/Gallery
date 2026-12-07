@@ -188,9 +188,11 @@ pub fn MediaGrid(
                         let ids = section_ids(&cells, &items_c, i as usize);
                         let sel = selection.clone();
                         let selecting = selection.get().is_active();
-                        Text(
-                            header_text(entry),
-                            style = MaterialTheme::typography().title_large,
+                        // the day's place: the most common of its photos' (drawn again as places come in)
+                        let _ = crate::places::version();
+                        let place = crate::places::place_of_many(&ids).map(|p| crate::places::label(&p));
+                        let title = header_text(entry);
+                        Row(
                             modifier = Modifier
                                 .fill_max_width()
                                 .clickable(enabled = selecting, on_click = move || {
@@ -199,6 +201,15 @@ pub fn MediaGrid(
                                     sel.set(s);
                                 })
                                 .padding_sides(start = 16.dp(), top = 20.dp(), end = 16.dp(), bottom = 10.dp()),
+                            vertical_alignment = Alignment::CenterVertically,
+                            content = move || {
+                                Text(title.clone(), style = MaterialTheme::typography().title_large, max_lines = 1);
+                                if let Some(place) = place.clone() {
+                                    let muted = MaterialTheme::color_scheme().on_surface_variant;
+                                    Box(modifier = Modifier.padding_hv(10.dp(), 0.dp()).width(1.dp()).height(18.dp()).background(muted.copy(alpha = 0.5)));
+                                    Text(place, style = MaterialTheme::typography().title_large, color = muted, max_lines = 1);
+                                }
+                            },
                         );
                     }
                 },

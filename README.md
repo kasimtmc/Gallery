@@ -34,3 +34,12 @@ cd android && ./gradlew installDebug      # on the phone
 ## License
 
 GPL-3.0-or-later (see [LICENSE](LICENSE)).
+
+## Data
+
+- Places (where a photo was taken, named on the device): `crates/gallery-index/data/places.bin`, built by
+  `scripts/build-places.py` from [GeoNames](https://www.geonames.org)' `cities5000` and `admin1CodesASCII`, licensed
+  under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+- The AI models are downloaded when a tool is first used, from
+  [kasimtmc/plyg-models](https://huggingface.co/kasimtmc/plyg-models); their sources and licences are in its model
+  card (`docs/models-README.md`).

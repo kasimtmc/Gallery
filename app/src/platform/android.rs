@@ -209,6 +209,18 @@ impl Bridge for Android {
         });
     }
 
+    fn has_location(&self) -> bool {
+        self.call(c"hasLocation", c"()Z", |env, obj, m| Some(env.call_boolean(obj, m, &[]))).unwrap_or(false)
+    }
+
+    fn country_name(&self, code: &str) -> String {
+        self.call(c"countryName", c"([B)[B", |env, obj, m| {
+            let c = env.new_bytes(code.as_bytes())?;
+            env.utf8(env.call_object(obj, m, &[jvalue::from(c.object())])?.object())
+        })
+        .unwrap_or_else(|| code.to_string())
+    }
+
     fn set_as(&self, item: &MediaItem) {
         self.call(c"setAs", c"(J)V", |env, obj, m| env.call_void(obj, m, &[jvalue::from(item.id)]).then_some(()));
     }

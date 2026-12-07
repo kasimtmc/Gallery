@@ -186,6 +186,12 @@ fn TopBar(item: Option<MediaItem>, on_back: Rc<dyn Fn()>) {
         Some(i) => full_date(i.sort_time_ms()),
         None => (String::new(), String::new()),
     };
+    // "19:45 | Türkiye, Çorum" (the place once known)
+    let _ = crate::places::version();
+    let time = match item.as_ref().and_then(|i| crate::places::place_of(i.id)) {
+        Some(p) => format!("{time}  |  {}", crate::places::label(&p)),
+        None => time,
+    };
     Row(
         modifier = Modifier
             .fill_max_width()

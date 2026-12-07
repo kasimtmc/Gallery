@@ -5,6 +5,7 @@
 
 pub mod downloads;
 pub mod perf;
+pub mod places;
 pub mod platform;
 pub mod player;
 pub mod search;
