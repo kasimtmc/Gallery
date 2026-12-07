@@ -35,7 +35,7 @@ const CAM: (i64, &str) = (1, "Camera");
 #[test]
 fn groups_newest_first() {
     let items = vec![item(1, DEC3 + HOUR, CAM), item(2, DEC3 + 2 * DAY + HOUR, CAM), item(3, DEC3 + DAY + HOUR, CAM)];
-    let days = group_by_day(&items, utc3());
+    let days = group_by_day(&items, &utc3());
     let dates: Vec<NaiveDate> = days.iter().map(|d| d.day).collect();
     assert_eq!(
         dates,
@@ -51,7 +51,7 @@ fn groups_newest_first() {
 #[test]
 fn items_within_a_day_newest_first() {
     let items = vec![item(1, DEC3 + HOUR, CAM), item(2, DEC3 + 5 * HOUR, CAM)];
-    let days = group_by_day(&items, utc3());
+    let days = group_by_day(&items, &utc3());
     assert_eq!(days.len(), 1);
     assert_eq!(days[0].items, vec![1, 0]);
 }
@@ -60,7 +60,7 @@ fn items_within_a_day_newest_first() {
 fn same_day_across_utc_midnight_uses_offset() {
     // 23:30 UTC on Dec 3 is 02:30 on Dec 4 at +03:00.
     let items = vec![item(1, DEC3 + 23 * HOUR + 30 * 60_000, CAM)];
-    let days = group_by_day(&items, utc3());
+    let days = group_by_day(&items, &utc3());
     assert_eq!(days[0].day, NaiveDate::from_ymd_opt(2026, 12, 4).unwrap());
 }
 
@@ -69,7 +69,7 @@ fn taken_falls_back_to_modified() {
     let mut a = item(1, 0, CAM);
     a.modified_ms = DEC3 + HOUR;
     assert_eq!(a.sort_time_ms(), DEC3 + HOUR);
-    let days = group_by_day(&[a], utc3());
+    let days = group_by_day(&[a], &utc3());
     assert_eq!(days[0].day, NaiveDate::from_ymd_opt(2026, 12, 3).unwrap());
 }
 
@@ -77,13 +77,13 @@ fn taken_falls_back_to_modified() {
 fn trashed_items_left_out_of_days() {
     let mut a = item(1, DEC3, CAM);
     a.trashed = true;
-    assert!(group_by_day(&[a], utc3()).is_empty());
+    assert!(group_by_day(&[a], &utc3()).is_empty());
 }
 
 #[test]
 fn months_newest_first() {
     let items = vec![item(1, DEC3, CAM), item(2, DEC3 - 40 * DAY, CAM)];
-    let months = group_by_month(&items, utc3());
+    let months = group_by_month(&items, &utc3());
     assert_eq!((months[0].year, months[0].month), (2026, 12));
     assert_eq!((months[1].year, months[1].month), (2026, 10));
 }
@@ -121,7 +121,7 @@ fn trashed_items_excluded_from_albums() {
 #[test]
 fn group_where_keeps_indices_of_the_whole_list() {
     let items = vec![item(1, DEC3, CAM), item(2, DEC3 + HOUR, (2, "Screenshots")), item(3, DEC3 + 2 * HOUR, CAM)];
-    let days = group_by_day_where(&items, utc3(), |i| i.bucket_id == 1);
+    let days = group_by_day_where(&items, &utc3(), |i| i.bucket_id == 1);
     assert_eq!(days.len(), 1);
     assert_eq!(days[0].items, vec![2, 0]);
 }
@@ -131,9 +131,9 @@ fn group_where_can_show_the_trash() {
     let mut t = item(2, DEC3 + HOUR, CAM);
     t.trashed = true;
     let items = vec![item(1, DEC3, CAM), t];
-    let days = group_by_day_where(&items, utc3(), |i| i.trashed);
+    let days = group_by_day_where(&items, &utc3(), |i| i.trashed);
     assert_eq!(days[0].items, vec![1]);
-    let months = group_by_month_where(&items, utc3(), |i| i.trashed);
+    let months = group_by_month_where(&items, &utc3(), |i| i.trashed);
     assert_eq!(months[0].items, vec![1]);
 }
 

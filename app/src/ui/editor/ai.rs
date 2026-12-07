@@ -6,7 +6,7 @@ use super::crop::fitted;
 use crate::Res;
 use crate::platform::bridge;
 use ::image::{GrayImage, Rgba, RgbaImage, imageops};
-use gallery_ai::{Model, Models, Point, Style, background, colorize, enhance, erase, face, select::Segmenter, style};
+use gallery_ai::{Feature, Models, Point, Style, background, colorize, enhance, erase, face, select::Segmenter, style};
 use gallery_edit::History;
 use kompoz::prelude::*;
 use kompoz::ui::draw::DrawScope;
@@ -51,6 +51,52 @@ pub struct AiState {
     pub error: Option<String>,
     /// Select's encoded picture (which picture: its address, and the segmenter), made at the first tap.
     pub segmenter: Option<(usize, Arc<Segmenter>)>,
+    /// A tool whose models aren't here yet: the question whether to download them.
+    pub asking: Option<Action>,
+    /// A tool waiting for its models' download: it runs once they are here.
+    pub waiting: Option<Action>,
+}
+
+/// What a tool's button does (kept while its models are asked for and downloaded).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Action {
+    Background,
+    Select,
+    Brush,
+    Styles,
+    Style(Style),
+    Enhance,
+    Colorize,
+    Sketch,
+    Faces,
+    /// Select's "keep the selection".
+    Cut,
+    /// Select's "remove the selection".
+    EraseSelection,
+    /// The eraser's "apply".
+    ApplyBrush,
+}
+
+impl Action {
+    /// The models it needs (Select brings the eraser's too: its "remove" is what it is mostly for).
+    fn features(self) -> &'static [Feature] {
+        match self {
+            Action::Background => &[Feature::Background],
+            Action::Select | Action::EraseSelection => &[Feature::Select, Feature::Erase],
+            Action::Cut => &[Feature::Select],
+            Action::Brush | Action::ApplyBrush => &[Feature::Erase],
+            Action::Styles | Action::Style(_) => &[Feature::Styles],
+            Action::Enhance => &[Feature::Enhance],
+            Action::Colorize => &[Feature::Colorize],
+            Action::Sketch => &[Feature::Sketch],
+            Action::Faces => &[Feature::Faces],
+        }
+    }
+
+    /// Its features whose models aren't here.
+    fn missing(self, m: &Models) -> Vec<Feature> {
+        self.features().iter().copied().filter(|f| !m.has(*f)).collect()
+    }
 }
 
 impl PartialEq for AiState {
@@ -63,6 +109,8 @@ impl PartialEq for AiState {
             && self.busy == o.busy
             && self.error == o.error
             && self.segmenter.as_ref().map(|s| (s.0, Arc::as_ptr(&s.1))) == o.segmenter.as_ref().map(|s| (s.0, Arc::as_ptr(&s.1)))
+            && self.asking == o.asking
+            && self.waiting == o.waiting
     }
 }
 
@@ -118,32 +166,185 @@ fn run(
     });
 }
 
+/// What a tool's action needs to run: the editor's states and the texts its errors say.
+#[derive(Clone)]
+struct Tools {
+    scope: CoroutineScope,
+    history: MutableState<History>,
+    bases: MutableState<Bases>,
+    ai: MutableState<AiState>,
+    selection_old: String,
+    no_face: String,
+}
+
+impl Tools {
+    /// A tool's button pressed: it runs, or (its models not here) the question whether to download them.
+    fn request(&self, action: Action) {
+        // a mode's chip pressed again: the mode ends (nothing to download for that)
+        let mode = match action {
+            Action::Select => Some(Mode::Select),
+            Action::Brush => Some(Mode::Brush),
+            Action::Styles => Some(Mode::Styles),
+            _ => None,
+        };
+        if let Some(mode) = mode
+            && self.ai.get().mode == mode
+        {
+            let mut s = self.ai.get();
+            s.mode = Mode::None;
+            self.ai.set(s);
+            return;
+        }
+        if action.missing(&models()).is_empty() {
+            self.perform(action);
+        } else {
+            let mut s = self.ai.get();
+            s.asking = Some(action);
+            s.error = None;
+            self.ai.set(s);
+        }
+    }
+
+    /// The question answered yes: the missing models download, the tool runs once they are here.
+    fn download(&self, action: Action) {
+        for f in action.missing(&models()) {
+            crate::downloads::start(f);
+        }
+        let mut s = self.ai.get();
+        s.asking = None;
+        s.waiting = Some(action);
+        self.ai.set(s);
+    }
+
+    fn set_mode(&self, mode: Mode) {
+        let mut s = self.ai.get();
+        s.mode = mode;
+        self.ai.set(s);
+    }
+
+    fn perform(&self, action: Action) {
+        let (sc, h, b, a) = (&self.scope, &self.history, &self.bases, &self.ai);
+        match action {
+            Action::Select => self.set_mode(Mode::Select),
+            Action::Brush => self.set_mode(Mode::Brush),
+            Action::Styles => self.set_mode(Mode::Styles),
+            Action::Background => run(sc, h, b, a, |m, base, _| {
+                let matte = background::matte(m, &base)?;
+                Ok(background::cut_out(&base, &matte))
+            }),
+            Action::Style(s) => run(sc, h, b, a, move |m, base, _| style::stylize(m, &base, s)),
+            Action::Enhance => run(sc, h, b, a, |m, base, _| enhance::enhance(m, &base)),
+            Action::Colorize => run(sc, h, b, a, |m, base, _| colorize::colorize(m, &base)),
+            Action::Sketch => run(sc, h, b, a, |m, base, _| style::sketch(m, &base)),
+            Action::Faces => {
+                let no_face = self.no_face.clone();
+                run(sc, h, b, a, move |m, base, _| {
+                    if face::detect(m, &base)?.is_empty() {
+                        return Err(no_face.into());
+                    }
+                    face::restore_faces(m, &base)
+                })
+            }
+            // (undo can change the picture under a selection: its size then differs)
+            Action::Cut => {
+                let old = self.selection_old.clone();
+                run(sc, h, b, a, move |_, base, st| {
+                    let mask = st.mask.clone().ok_or("no selection")?;
+                    if mask.dimensions() != base.dimensions() {
+                        return Err(old.into());
+                    }
+                    Ok(background::cut_out(&base, &mask))
+                })
+            }
+            Action::EraseSelection => {
+                let old = self.selection_old.clone();
+                run(sc, h, b, a, move |m, base, st| {
+                    let mask = st.mask.clone().ok_or("no selection")?;
+                    if mask.dimensions() != base.dimensions() {
+                        return Err(old.into());
+                    }
+                    erase::erase(m, &base, &mask)
+                })
+            }
+            Action::ApplyBrush => run(sc, h, b, a, |m, base, st| {
+                let mask = gallery_ai::brush::mask(&st.strokes, base.width(), base.height(), BRUSH);
+                erase::erase(m, &base, &mask)
+            }),
+        }
+    }
+}
+
+/// A tool's chip: what it does, its label, its icon, the mode it shows as selected in (a mode's tool).
+type Chip = (Action, StringResource, fn() -> ImageVector, Option<Mode>);
+
+/// "341 MB".
+fn megabytes(bytes: u64) -> String {
+    format!("{} MB", (bytes as f64 / 1_000_000.0).round() as u64)
+}
+
 #[kompozable]
 pub fn AiTools(history: MutableState<History>, bases: MutableState<Bases>, ai: MutableState<AiState>) {
-    let scope = remember_coroutine_scope();
+    let tools = Tools {
+        scope: remember_coroutine_scope(),
+        history: history.clone(),
+        bases: bases.clone(),
+        ai: ai.clone(),
+        selection_old: string_resource(Res::string::ai_selection_old()),
+        no_face: string_resource(Res::string::ai_no_face()),
+    };
     let st = ai.get();
-    let m = models();
-    // (each tool shows if its models are here)
-    let ready = Model::ALL.iter().any(|x| m.present(*x));
-    let core = [Model::BiRefNetLite, Model::SamEncoder, Model::SamDecoder, Model::Lama].iter().all(|x| m.present(*x));
-    let has = |x: Model| m.present(x);
-    let (can_enhance, can_colorize, can_sketch) = (has(Model::Enhance), has(Model::Colorize), has(Model::Sketch));
-    let can_faces = has(Model::FaceDetect) && has(Model::FaceRestore);
-    let no_face = string_resource(Res::string::ai_no_face());
-    let styles: Vec<Style> = Style::ALL.into_iter().filter(|s| has(Model::Style(*s))).collect();
+    let downloads = crate::downloads::downloads();
+    // A tool waiting for its models: it runs once they are all here; a failed download ends the wait.
+    let t = tools.clone();
+    let failed_text = string_resource(Res::string::download_failed());
+    let jobs = downloads.clone();
+    LaunchedEffect((downloads.clone(), st.waiting), async move {
+        let Some(action) = t.ai.get().waiting else { return };
+        let m = models();
+        if action.missing(&m).is_empty() {
+            let mut s = t.ai.get();
+            s.waiting = None;
+            t.ai.set(s);
+            t.perform(action);
+        } else if action.features().iter().any(|f| matches!(jobs.jobs.get(f), Some(crate::downloads::Download::Failed(_)))) {
+            let mut s = t.ai.get();
+            s.waiting = None;
+            s.error = Some(failed_text.clone());
+            t.ai.set(s);
+        }
+    });
+    let busy = st.busy || st.waiting.is_some();
     Column(
         modifier = Modifier.fill_max_width().padding_hv(16.dp(), 8.dp()),
         vertical_arrangement = Arrangement::spaced_by(8.dp()),
         content = move || {
-            if !ready {
-                Text(string_resource(Res::string::ai_no_models()), color = MaterialTheme::color_scheme().error);
-                return;
-            }
             if let Some(e) = st.error.clone() {
                 Text(string_resource_formatted(Res::string::ai_failed(), &[&e]), color = MaterialTheme::color_scheme().error, max_lines = 2);
             }
             if st.busy {
                 Text(string_resource(Res::string::ai_working()), color = Color::White);
+            }
+            // a tool's models downloading: how far
+            if let Some(action) = st.waiting {
+                let (mut done, mut total) = (0u64, 0u64);
+                for f in action.features() {
+                    match downloads.jobs.get(f) {
+                        Some(crate::downloads::Download::Running { done: d, total: t }) => {
+                            done += d;
+                            total += t;
+                        }
+                        _ => {
+                            done += f.size();
+                            total += f.size();
+                        }
+                    }
+                }
+                let share = if total == 0 { 0.0 } else { done as f32 / total as f32 };
+                Text(
+                    string_resource_formatted(Res::string::model_downloading(), &[&megabytes(done), &megabytes(total)]),
+                    color = Color::White,
+                );
+                LinearProgressIndicator(move || share, modifier = Modifier.fill_max_width());
             }
             match st.mode {
                 Mode::Select => {
@@ -157,45 +358,14 @@ pub fn AiTools(history: MutableState<History>, bases: MutableState<Bases>, ai: M
                             FilterChip(selected = st.subtract, on_click = move || { let mut s = a2.get(); s.subtract = true; a2.set(s); }, label = || Text(string_resource(Res::string::ai_subtract())));
                         },
                     );
-                    let has = st.mask.is_some() && !st.busy;
-                    // (undo can change the picture under a selection: its size then differs)
-                    let old = string_resource(Res::string::ai_selection_old());
-                    let old2 = old.clone();
-                    let (sc1, sc2, h1, h2, b1, b2, a1, a2, a3) =
-                        (scope.clone(), scope.clone(), history.clone(), history.clone(), bases.clone(), bases.clone(), ai.clone(), ai.clone(), ai.clone());
+                    let has = st.mask.is_some() && !busy;
+                    let (t, a3) = (tools.clone(), ai.clone());
                     Row(
                         horizontal_arrangement = Arrangement::spaced_by(8.dp()),
                         content = move || {
-                            let (sc1, sc2, h1, h2, b1, b2, a1, a2, a3) =
-                                (sc1.clone(), sc2.clone(), h1.clone(), h2.clone(), b1.clone(), b2.clone(), a1.clone(), a2.clone(), a3.clone());
-                            Button(
-                                enabled = has,
-                                on_click = move || {
-                                    let old = old.clone();
-                                    run(&sc1, &h1, &b1, &a1, move |_, base, st| {
-                                        let mask = st.mask.clone().ok_or("no selection")?;
-                                        if mask.dimensions() != base.dimensions() {
-                                            return Err(old.into());
-                                        }
-                                        Ok(background::cut_out(&base, &mask))
-                                    })
-                                },
-                                content = || Text(string_resource(Res::string::ai_cut())),
-                            );
-                            Button(
-                                enabled = has,
-                                on_click = move || {
-                                    let old = old2.clone();
-                                    run(&sc2, &h2, &b2, &a2, move |m, base, st| {
-                                        let mask = st.mask.clone().ok_or("no selection")?;
-                                        if mask.dimensions() != base.dimensions() {
-                                            return Err(old.into());
-                                        }
-                                        erase::erase(m, &base, &mask)
-                                    })
-                                },
-                                content = || Text(string_resource(Res::string::ai_erase())),
-                            );
+                            let (t1, t2, a3) = (t.clone(), t.clone(), a3.clone());
+                            Button(enabled = has, on_click = move || t1.request(Action::Cut), content = || Text(string_resource(Res::string::ai_cut())));
+                            Button(enabled = has, on_click = move || t2.request(Action::EraseSelection), content = || Text(string_resource(Res::string::ai_erase())));
                             TextButton(
                                 on_click = move || { let mut s = a3.get(); s.points.clear(); s.mask = None; a3.set(s); },
                                 content = || Text(string_resource(Res::string::ai_clear())),
@@ -205,20 +375,13 @@ pub fn AiTools(history: MutableState<History>, bases: MutableState<Bases>, ai: M
                 }
                 Mode::Brush => {
                     Text(string_resource(Res::string::ai_brush_hint()), color = Color::White);
-                    let has = !st.strokes.is_empty() && !st.busy;
-                    let (sc, h, b, a1, a2) = (scope.clone(), history.clone(), bases.clone(), ai.clone(), ai.clone());
+                    let has = !st.strokes.is_empty() && !busy;
+                    let (t, a2) = (tools.clone(), ai.clone());
                     Row(
                         horizontal_arrangement = Arrangement::spaced_by(8.dp()),
                         content = move || {
-                            let (sc, h, b, a1, a2) = (sc.clone(), h.clone(), b.clone(), a1.clone(), a2.clone());
-                            Button(
-                                enabled = has,
-                                on_click = move || run(&sc, &h, &b, &a1, |m, base, st| {
-                                    let mask = gallery_ai::brush::mask(&st.strokes, base.width(), base.height(), BRUSH);
-                                    erase::erase(m, &base, &mask)
-                                }),
-                                content = || Text(string_resource(Res::string::ai_apply())),
-                            );
+                            let (t, a2) = (t.clone(), a2.clone());
+                            Button(enabled = has, on_click = move || t.request(Action::ApplyBrush), content = || Text(string_resource(Res::string::ai_apply())));
                             TextButton(
                                 on_click = move || { let mut s = a2.get(); s.strokes.clear(); a2.set(s); },
                                 content = || Text(string_resource(Res::string::ai_clear())),
@@ -228,20 +391,15 @@ pub fn AiTools(history: MutableState<History>, bases: MutableState<Bases>, ai: M
                 }
                 Mode::Styles => {
                     Text(string_resource(Res::string::ai_styles_hint()), color = Color::White);
-                    let (sc, h, b, a) = (scope.clone(), history.clone(), bases.clone(), ai.clone());
-                    let (list, busy) = (styles.clone(), st.busy);
+                    let t = tools.clone();
                     LazyRow(
                         horizontal_arrangement = Arrangement::spaced_by(8.dp()),
                         content = move |this: &mut LazyListScope| {
-                            for s in list.clone() {
-                                let (sc, h, b, a) = (sc.clone(), h.clone(), b.clone(), a.clone());
+                            for s in Style::ALL {
+                                let t = t.clone();
                                 this.item(content = move || {
-                                    let (sc, h, b, a) = (sc.clone(), h.clone(), b.clone(), a.clone());
-                                    AssistChip(
-                                        enabled = !busy,
-                                        on_click = move || run(&sc, &h, &b, &a, move |m, base, _| style::stylize(m, &base, s)),
-                                        label = || Text(style_name(s)),
-                                    );
+                                    let t = t.clone();
+                                    AssistChip(enabled = !busy, on_click = move || t.request(Action::Style(s)), label = || Text(style_name(s)));
                                 });
                             }
                         },
@@ -249,108 +407,68 @@ pub fn AiTools(history: MutableState<History>, bases: MutableState<Bases>, ai: M
                 }
                 Mode::None => {}
             }
-            let (sc, h, b, a1, a2, a3, a4) = (scope.clone(), history.clone(), bases.clone(), ai.clone(), ai.clone(), ai.clone(), ai.clone());
+            // every tool, its models here or not (not: asked for when it is pressed)
             let mode = st.mode;
-            let busy = st.busy;
-            let has_styles = !styles.is_empty();
+            let t = tools.clone();
             LazyRow(
                 horizontal_arrangement = Arrangement::spaced_by(8.dp()),
                 content = move |this: &mut LazyListScope| {
-                    let (sc, h, b, a1, a2, a3) = (sc.clone(), h.clone(), b.clone(), a1.clone(), a2.clone(), a3.clone());
-                    // a one-tap tool: its chip
-                    let tool = |this: &mut LazyListScope,
-                                label: StringResource,
-                                icon: fn() -> ImageVector,
-                                job: fn(&Models, &RgbaImage) -> Result<RgbaImage, gallery_ai::Error>| {
-                        let (sc, h, b, a) = (sc.clone(), h.clone(), b.clone(), a1.clone());
+                    let chips: [Chip; 9] = [
+                        (Action::Background, Res::string::ai_remove_background(), || Icons::Filled::PersonRemove(), None),
+                        (Action::Select, Res::string::ai_select(), || Icons::Filled::TouchApp(), Some(Mode::Select)),
+                        (Action::Brush, Res::string::ai_brush(), || Icons::Filled::Brush(), Some(Mode::Brush)),
+                        (Action::Enhance, Res::string::ai_enhance(), || Icons::Filled::AutoFixHigh(), None),
+                        (Action::Colorize, Res::string::ai_colorize(), || Icons::Filled::Colorize(), None),
+                        (Action::Styles, Res::string::ai_styles(), || Icons::Filled::Palette(), Some(Mode::Styles)),
+                        (Action::Faces, Res::string::ai_faces(), || Icons::Filled::Face(), None),
+                        (Action::Sketch, Res::string::ai_sketch(), || Icons::Filled::Draw(), None),
+                        (Action::Background, Res::string::models_open(), || Icons::Filled::Download(), None),
+                    ];
+                    for (i, (action, label, icon, chip_mode)) in chips.into_iter().enumerate() {
+                        let t = t.clone();
                         this.item(content = move || {
-                            let (sc, h, b, a) = (sc.clone(), h.clone(), b.clone(), a.clone());
-                            AssistChip(
-                                enabled = !busy,
-                                on_click = move || run(&sc, &h, &b, &a, move |m, base, _| job(m, &base)),
-                                label = || Text(string_resource(label.clone())),
-                                leading_icon = Some(Rc::new(move || VectorIcon(icon(), None, modifier = Modifier.size(18.dp()))) as Rc<dyn Fn()>),
-                            );
-                        });
-                    };
-                    if can_enhance {
-                        tool(this, Res::string::ai_enhance(), || Icons::Filled::AutoFixHigh(), enhance::enhance);
-                    }
-                    if can_colorize {
-                        tool(this, Res::string::ai_colorize(), || Icons::Filled::Colorize(), colorize::colorize);
-                    }
-                    if has_styles {
-                        let a4 = a4.clone();
-                        this.item(content = move || {
-                            let a4 = a4.clone();
-                            FilterChip(
-                                selected = mode == Mode::Styles,
-                                on_click = move || { let mut s = a4.get(); s.mode = if s.mode == Mode::Styles { Mode::None } else { Mode::Styles }; a4.set(s); },
-                                label = || Text(string_resource(Res::string::ai_styles())),
-                                leading_icon = Some(Rc::new(|| VectorIcon(Icons::Filled::Palette(), None, modifier = Modifier.size(18.dp()))) as Rc<dyn Fn()>),
-                            );
+                            let t = t.clone();
+                            let leading = Some(Rc::new(move || VectorIcon(icon(), None, modifier = Modifier.size(18.dp()))) as Rc<dyn Fn()>);
+                            let label = label.clone();
+                            if i == 8 {
+                                // the models' screen (to see and delete them)
+                                AssistChip(on_click = || crate::ui::models::open(), label = move || Text(string_resource(label.clone())), leading_icon = leading);
+                            } else if let Some(cm) = chip_mode {
+                                FilterChip(
+                                    selected = mode == cm,
+                                    enabled = !busy,
+                                    on_click = move || t.request(action),
+                                    label = move || Text(string_resource(label.clone())),
+                                    leading_icon = leading,
+                                );
+                            } else {
+                                AssistChip(enabled = !busy, on_click = move || t.request(action), label = move || Text(string_resource(label.clone())), leading_icon = leading);
+                            }
                         });
                     }
-                    if can_faces {
-                        let (sc, h, b, a, no_face) = (sc.clone(), h.clone(), b.clone(), a1.clone(), no_face.clone());
-                        this.item(content = move || {
-                            let (sc, h, b, a, no_face) = (sc.clone(), h.clone(), b.clone(), a.clone(), no_face.clone());
-                            AssistChip(
-                                enabled = !busy,
-                                on_click = move || {
-                                    let no_face = no_face.clone();
-                                    run(&sc, &h, &b, &a, move |m, base, _| {
-                                        if face::detect(m, &base)?.is_empty() {
-                                            return Err(no_face.into());
-                                        }
-                                        face::restore_faces(m, &base)
-                                    })
-                                },
-                                label = || Text(string_resource(Res::string::ai_faces())),
-                                leading_icon = Some(Rc::new(|| VectorIcon(Icons::Filled::Face(), None, modifier = Modifier.size(18.dp()))) as Rc<dyn Fn()>),
-                            );
-                        });
-                    }
-                    if can_sketch {
-                        tool(this, Res::string::ai_sketch(), || Icons::Filled::Draw(), style::sketch);
-                    }
-                    if !core {
-                        return;
-                    }
-                    this.item(content = move || {
-                        let (sc, h, b, a1) = (sc.clone(), h.clone(), b.clone(), a1.clone());
-                        AssistChip(
-                            enabled = !busy,
-                            on_click = move || run(&sc, &h, &b, &a1, |m, base, _| {
-                                let matte = background::matte(m, &base)?;
-                                Ok(background::cut_out(&base, &matte))
-                            }),
-                            label = || Text(string_resource(Res::string::ai_remove_background())),
-                            leading_icon = Some(Rc::new(|| VectorIcon(Icons::Filled::PersonRemove(), None, modifier = Modifier.size(18.dp()))) as Rc<dyn Fn()>),
-                        );
-                    });
-                    let a2 = a2.clone();
-                    this.item(content = move || {
-                        let a2 = a2.clone();
-                        FilterChip(
-                            selected = mode == Mode::Select,
-                            on_click = move || { let mut s = a2.get(); s.mode = if s.mode == Mode::Select { Mode::None } else { Mode::Select }; a2.set(s); },
-                            label = || Text(string_resource(Res::string::ai_select())),
-                            leading_icon = Some(Rc::new(|| VectorIcon(Icons::Filled::TouchApp(), None, modifier = Modifier.size(18.dp()))) as Rc<dyn Fn()>),
-                        );
-                    });
-                    let a3 = a3.clone();
-                    this.item(content = move || {
-                        let a3 = a3.clone();
-                        FilterChip(
-                            selected = mode == Mode::Brush,
-                            on_click = move || { let mut s = a3.get(); s.mode = if s.mode == Mode::Brush { Mode::None } else { Mode::Brush }; a3.set(s); },
-                            label = || Text(string_resource(Res::string::ai_brush())),
-                            leading_icon = Some(Rc::new(|| VectorIcon(Icons::Filled::Brush(), None, modifier = Modifier.size(18.dp()))) as Rc<dyn Fn()>),
-                        );
-                    });
                 },
             );
+            // the question: download this tool's models?
+            if let Some(action) = st.asking {
+                let size: u64 = action.missing(&models()).iter().map(|f| f.size()).sum();
+                let (t1, t2) = (tools.clone(), tools.clone());
+                AlertDialog(
+                    on_dismiss_request = move || { let mut s = t1.ai.get(); s.asking = None; t1.ai.set(s); },
+                    title = Some(Rc::new(|| Text(string_resource(Res::string::model_ask_title())))),
+                    text = Some(Rc::new(move || Text(string_resource_formatted(Res::string::model_ask_text(), &[&megabytes(size)])))),
+                    confirm_button = move || {
+                        let t = t2.clone();
+                        TextButton(on_click = move || t.download(action), content = || Text(string_resource(Res::string::download())));
+                    },
+                    dismiss_button = Some(Rc::new({
+                        let t = tools.clone();
+                        move || {
+                            let t = t.clone();
+                            TextButton(on_click = move || { let mut s = t.ai.get(); s.asking = None; t.ai.set(s); }, content = || Text(string_resource(Res::string::cancel())));
+                        }
+                    })),
+                );
+            }
         },
     );
 }

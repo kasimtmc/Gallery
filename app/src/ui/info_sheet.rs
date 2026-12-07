@@ -22,7 +22,7 @@ pub fn InfoSheet(item: MediaItem, on_dismiss: Rc<dyn Fn()>) {
     });
     let when = chrono::DateTime::from_timestamp_millis(item.sort_time_ms())
         .unwrap_or_default()
-        .with_timezone(&crate::ui::labels::local_offset())
+        .with_timezone(&chrono::Local)
         .format("%Y-%m-%d %H:%M")
         .to_string();
     let name = item.path.rsplit('/').next().unwrap_or_default().to_string();

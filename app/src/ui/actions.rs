@@ -63,11 +63,13 @@ pub fn SelectionBar(
                         let d2 = d.clone();
                         Action(Icons::Filled::Restore(), string_resource(Res::string::restore()), Rc::new(move || {
                             bridge().trash(&a, false);
-                            d();
+                            let d = d.clone();
+                            crate::platform::after_confirmation(move |ok| if ok { d() });
                         }));
                         Action(Icons::Filled::DeleteForever(), string_resource(Res::string::delete_forever()), Rc::new(move || {
                             bridge().delete_forever(&b);
-                            d2();
+                            let d2 = d2.clone();
+                            crate::platform::after_confirmation(move |ok| if ok { d2() });
                         }));
                     } else {
                         let all_favorite = items.iter().all(|i| i.favorite);
@@ -85,12 +87,14 @@ pub fn SelectionBar(
                             string_resource(Res::string::favorite()),
                             Rc::new(move || {
                                 bridge().set_favorite(&b, !all_favorite);
-                                d2();
+                                let d2 = d2.clone();
+                                crate::platform::after_confirmation(move |ok| if ok { d2() });
                             }),
                         );
                         Action(Icons::Outlined::Delete(), string_resource(Res::string::delete()), Rc::new(move || {
                             bridge().trash(&c, true);
-                            d3();
+                            let d3 = d3.clone();
+                            crate::platform::after_confirmation(move |ok| if ok { d3() });
                         }));
                         let _ = d;
                     }

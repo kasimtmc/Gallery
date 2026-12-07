@@ -114,6 +114,15 @@ impl Bridge for Desktop {
     fn open_external(&self, item: &MediaItem) {
         let _ = std::process::Command::new("xdg-open").arg(&item.path).spawn();
     }
+    fn download(&self, url: &str, to: &Path) -> bool {
+        // (development: curl, going on from what is there)
+        std::process::Command::new("curl")
+            .args(["-sSL", "--fail", "-C", "-", "-o"])
+            .arg(to)
+            .arg(url)
+            .status()
+            .is_ok_and(|s| s.success())
+    }
     fn models_dir(&self) -> PathBuf {
         // (development: $GALLERY_MODELS, else the workspace's models/)
         std::env::var_os("GALLERY_MODELS").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../models"))

@@ -122,7 +122,7 @@ fn TopBar(item: Option<MediaItem>, on_back: Rc<dyn Fn()>, on_info: Rc<dyn Fn()>)
         Some(i) => header_text(GridEntry::Day(
             chrono::DateTime::from_timestamp_millis(i.sort_time_ms())
                 .unwrap_or_default()
-                .with_timezone(&crate::ui::labels::local_offset())
+                .with_timezone(&chrono::Local)
                 .date_naive(),
         )),
         None => String::new(),

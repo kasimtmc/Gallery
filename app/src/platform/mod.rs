@@ -30,6 +30,10 @@ pub trait Bridge: Send + Sync {
     fn cache_dir(&self) -> PathBuf;
     /// Where the AI models are.
     fn models_dir(&self) -> PathBuf;
+    /// Downloads `url` to `to` (going on from what `to` holds), on the caller's thread: true once it is all there.
+    fn download(&self, _url: &str, _to: &Path) -> bool {
+        false
+    }
     /// The system's share sheet with the items.
     fn share(&self, items: &[MediaItem]);
     /// Each change below asks the system's confirmation; the library is read again after it.
@@ -189,11 +193,28 @@ pub fn open_requested(request: OpenRequest) {
 /// The request code of an overwrite's confirmation.
 pub const REQUEST_OVERWRITE: i32 = 104;
 
+/// Told once whether the next library change's confirmation went through.
+type AfterConfirmation = Box<dyn FnOnce(bool)>;
+
 /// Told a confirmation's answer: its request code, whether it went through.
 pub type OnRequestResult = Box<dyn Fn(i32, bool)>;
 
 thread_local! {
     static ON_RESULT: RefCell<Option<OnRequestResult>> = const { RefCell::new(None) };
+    static AFTER_CONFIRMATION: RefCell<Option<AfterConfirmation>> = const { RefCell::new(None) };
+}
+
+/// The request codes of a change to the library the system confirms: favorite, trash, delete.
+const LIBRARY_CHANGES: std::ops::RangeInclusive<i32> = 101..=103;
+
+/// Runs `f` with the answer to the next confirmation of a change to the library (favorite, trash, delete; the
+/// selection is cleared only once it went through); right away where nothing is asked (the desktop).
+pub fn after_confirmation(f: impl FnOnce(bool) + 'static) {
+    if cfg!(target_os = "android") {
+        AFTER_CONFIRMATION.with(|a| *a.borrow_mut() = Some(Box::new(f)));
+    } else {
+        f(true);
+    }
 }
 
 /// Told the answer to a confirmation the system asked (its request code, whether it went through).
@@ -203,6 +224,11 @@ pub fn set_on_request_result(f: Option<OnRequestResult>) {
 
 /// On the UI thread: the system's confirmation `code` was answered.
 pub fn request_result(code: i32, ok: bool) {
+    if LIBRARY_CHANGES.contains(&code)
+        && let Some(f) = AFTER_CONFIRMATION.with(|a| a.borrow_mut().take())
+    {
+        f(ok);
+    }
     ON_RESULT.with(|c| {
         if let Some(f) = c.borrow().as_ref() {
             f(code, ok)

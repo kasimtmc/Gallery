@@ -9,10 +9,6 @@ pub fn today() -> chrono::NaiveDate {
     chrono::Local::now().date_naive()
 }
 
-pub fn local_offset() -> chrono::FixedOffset {
-    *chrono::Local::now().offset()
-}
-
 #[kompozable]
 pub fn header_text(entry: GridEntry) -> String {
     let months = string_array_resource(Res::array::months());

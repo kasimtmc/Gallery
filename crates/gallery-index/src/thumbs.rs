@@ -32,6 +32,12 @@ impl ThumbCache {
     }
 
     /// The thumbnail's file if it is made (and marks it used now).
+    /// The thumbnail's file if it is made, without marking it used (one look at the disk: for the UI thread).
+    pub fn made(&self, key: &str) -> Option<PathBuf> {
+        let path = self.path_for(key);
+        path.exists().then_some(path)
+    }
+
     pub fn ready(&self, key: &str) -> Option<PathBuf> {
         let path = self.path_for(key);
         let file = fs::File::options().write(true).open(&path).ok()?;

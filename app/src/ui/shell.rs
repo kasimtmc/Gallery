@@ -97,10 +97,9 @@ pub fn Shell(library: Library, on_open: OnOpen) {
             };
             let tab_bar = tab.clone();
             let (tab_top, search_stack) = (tab.clone(), stack.clone());
-            let searchable = crate::search::available();
             Scaffold(
                 top_bar = move || {
-                    // the photos' tab: its title and search (when search's models are here)
+                    // the photos' tab: its title and search (without its models, search offers to download them)
                     if tab_top.get() != 0 {
                         return;
                     }
@@ -108,17 +107,15 @@ pub fn Shell(library: Library, on_open: OnOpen) {
                     TopAppBar(
                         title = || Text(string_resource(Res::string::tab_photos())),
                         actions = move || {
-                            if searchable {
-                                let s = s.clone();
-                                IconButton(
-                                    on_click = move || {
-                                        let mut st = s.get();
-                                        st.push(Screen::Search);
-                                        s.set(st);
-                                    },
-                                    content = || VectorIcon(Icons::Filled::Search(), Some(string_resource(Res::string::search()))),
-                                );
-                            }
+                            let s = s.clone();
+                            IconButton(
+                                on_click = move || {
+                                    let mut st = s.get();
+                                    st.push(Screen::Search);
+                                    s.set(st);
+                                },
+                                content = || VectorIcon(Icons::Filled::Search(), Some(string_resource(Res::string::search()))),
+                            );
                         },
                     );
                 },

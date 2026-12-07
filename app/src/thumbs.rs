@@ -129,7 +129,8 @@ pub fn trim_cache() {
 pub fn remember_thumbnail(item: MediaItem, size: u32) -> ThumbState {
     let key = thumb_key(item.id, item.modified_ms, size);
     let state = remember_keyed(key.clone(), || {
-        mutable_state_of(cache().ready(&key).map_or(ThumbState::Pending, ThumbState::Ready))
+        // (on the UI thread: only a look; marking it used — a write — is the workers')
+        mutable_state_of(cache().made(&key).map_or(ThumbState::Pending, ThumbState::Ready))
     });
     DisposableEffect(key.clone(), || {
         let cancelled = Arc::new(AtomicBool::new(false));

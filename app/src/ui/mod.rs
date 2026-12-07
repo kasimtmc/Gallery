@@ -4,6 +4,7 @@ pub mod filter;
 pub mod grid;
 pub mod info_sheet;
 pub mod labels;
+pub mod models;
 pub mod photos;
 pub mod root;
 pub mod search;

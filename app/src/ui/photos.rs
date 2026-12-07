@@ -4,7 +4,6 @@
 use crate::state::Library;
 use crate::ui::filter::Filter;
 use crate::ui::grid::MediaGrid;
-use crate::ui::labels::local_offset;
 use crate::ui::actions::SelectionBar;
 use gallery_index::{GridEntry, MediaItem, Selection, day_entries, group_by_day_where, group_by_month_where, month_entries, shows_months};
 use kompoz::prelude::*;
@@ -20,12 +19,13 @@ pub fn FilteredGrid(library: Library, filter: Filter, columns: MutableState<u32>
     let months = shows_months(columns.get());
     let key = (Arc::as_ptr(&items) as *const u8 as usize, months, filter);
     let entries = remember_keyed(key, || {
-        let offset = local_offset();
+        // (each photo's day by the local time on its own date: summer time counted)
+        let offset = chrono::Local;
         let keep = move |i: &gallery_index::MediaItem| filter.keeps(i);
         Rc::new(if months {
-            month_entries(&group_by_month_where(&items, offset, keep))
+            month_entries(&group_by_month_where(&items, &offset, keep))
         } else {
-            day_entries(&group_by_day_where(&items, offset, keep))
+            day_entries(&group_by_day_where(&items, &offset, keep))
         })
     });
     // The order the viewer pages through: the grid's items, top to bottom.

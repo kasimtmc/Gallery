@@ -74,6 +74,14 @@ pub fn Root() {
     });
     BackHandler(enabled = opened_file.get().is_some(), on_back = || opened_file.set(None));
     let lib = library.get();
+    // a model downloaded or deleted: search's index starts (or stops) with it
+    let models_version = crate::downloads::downloads().version;
+    let index_items = lib.items.clone();
+    LaunchedEffect(models_version, async move {
+        if models_version > 0 {
+            crate::search::update(index_items.clone());
+        }
+    });
     // The player and the editor open over the rest, which stays as it was (the grid's place, the viewer's page).
     if let Some(path) = opened_file.get() {
         let close = opened_file.clone();
@@ -159,6 +167,10 @@ pub fn Root() {
                 move || close.set(None)
             })));
         }));
+    }
+    // the AI models' screen, over everything (the editor's AI tab and search open it)
+    if crate::ui::models::is_open() {
+        Over(Rc::new(|| crate::ui::models::ModelsScreen()));
     }
 }
 

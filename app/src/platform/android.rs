@@ -209,6 +209,13 @@ impl Bridge for Android {
         });
     }
 
+    fn download(&self, url: &str, to: &Path) -> bool {
+        self.call(c"download", c"([B[B)Z", |env, obj, m| {
+            let (u, p) = (env.new_bytes(url.as_bytes())?, env.new_bytes(to.to_string_lossy().as_bytes())?);
+            Some(env.call_boolean(obj, m, &[jvalue::from(u.object()), jvalue::from(p.object())]))
+        })
+        .unwrap_or(false)
+    }
     fn models_dir(&self) -> PathBuf {
         self.call(c"modelsDir", c"()[B", |env, obj, m| env.utf8(env.call_object(obj, m, &[])?.object()))
             .map(PathBuf::from)

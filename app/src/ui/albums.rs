@@ -103,15 +103,20 @@ fn AlbumTile(cover: gallery_index::MediaItem, name: String, count: i32, on_click
                     .aspect_ratio(1.0)
                     .clip(RoundedCornerShape(12.dp()))
                     .background(MaterialTheme::color_scheme().surface_container_high),
-                content = || {
-                    if let ThumbState::Ready(path) = thumb.clone() {
-                        AsyncImage(
-                            path.to_string_lossy().to_string(),
-                            None,
-                            modifier = Modifier.fill_max_size(),
-                            content_scale = ContentScale::Crop,
-                        );
-                    }
+                content = || match thumb.clone() {
+                    ThumbState::Ready(path) => AsyncImage(
+                        path.to_string_lossy().to_string(),
+                        None,
+                        modifier = Modifier.fill_max_size(),
+                        content_scale = ContentScale::Crop,
+                    ),
+                    // (a cover that couldn't be made: a broken picture, as the grid shows)
+                    ThumbState::Failed => Box(
+                        modifier = Modifier.fill_max_size(),
+                        content_alignment = Alignment::Center,
+                        content = || VectorIcon(Icons::Filled::BrokenImage(), None, tint = MaterialTheme::color_scheme().on_surface_variant),
+                    ),
+                    ThumbState::Pending => {}
                 },
             );
             Text(name.clone(), style = MaterialTheme::typography().title_small, max_lines = 1,

@@ -84,6 +84,35 @@ pub fn SearchScreen(library: Library, columns: MutableState<u32>, on_open: OnOpe
             Column(
                 modifier = Modifier.padding_values(padding).fill_max_size(),
                 content = move || {
+                    let downloads = crate::downloads::downloads();
+                    if !crate::search::available() {
+                        // search's models aren't here: asked for here, downloaded when the user says so
+                        let job = downloads.jobs.get(&gallery_ai::Feature::Search).cloned();
+                        Column(
+                            modifier = Modifier.fill_max_width().padding(16.dp()),
+                            vertical_arrangement = Arrangement::spaced_by(12.dp()),
+                            content = move || {
+                                let size = format!("{} MB", (gallery_ai::Feature::Search.size() as f64 / 1_000_000.0).round() as u64);
+                                Text(string_resource_formatted(Res::string::search_needs_models(), &[&size]));
+                                match job.clone() {
+                                    Some(crate::downloads::Download::Running { done, total }) => {
+                                        let share = if total == 0 { 0.0 } else { done as f32 / total as f32 };
+                                        LinearProgressIndicator(move || share, modifier = Modifier.fill_max_width());
+                                    }
+                                    failed => {
+                                        if failed.is_some() {
+                                            Text(string_resource(Res::string::download_failed()), color = MaterialTheme::color_scheme().error);
+                                        }
+                                        FilledTonalButton(
+                                            on_click = || crate::downloads::start(gallery_ai::Feature::Search),
+                                            content = move || Text(string_resource_formatted(Res::string::download_size(), &[&size])),
+                                        );
+                                    }
+                                }
+                            },
+                        );
+                        return;
+                    }
                     if progress.total > 0 && progress.done < progress.total {
                         Text(
                             string_resource_formatted(Res::string::search_indexing(), &[&progress.done, &progress.total]),

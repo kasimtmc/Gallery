@@ -401,7 +401,10 @@ object GalleryBridge {
             if (fd != null) nativeOpenVideo(fd, name.toByteArray()) else viewElsewhere(uri, mime)
             return
         }
-        if (uri.authority == MediaStore.AUTHORITY && permissionState() == 2) {
+        // (a MediaStore item's uri: content://media/external…/<id>; the photo picker's, content://media/picker/…,
+        // carries an id of its own: it is opened as a file)
+        val inMediaStore = uri.authority == MediaStore.AUTHORITY && uri.pathSegments.firstOrNull()?.startsWith("external") == true
+        if (inMediaStore && permissionState() == 2) {
             uri.lastPathSegment?.toLongOrNull()?.let { nativeOpenMedia(it); return }
         }
         openedUri = uri
@@ -434,6 +437,37 @@ object GalleryBridge {
     /** The AI models' folder (the app's own external files: models are pushed or downloaded there). */
     fun modelsDir(): ByteArray =
         File(activity.getExternalFilesDir(null) ?: activity.filesDir, "models").apply { mkdirs() }.absolutePath.toByteArray()
+
+    /**
+     * Downloads `url` to `path` (a `.part` file), going on from what is there already (an HTTP range): true once the
+     * whole file is there. On the caller's thread (a worker of the Rust side). Only the AI models are downloaded.
+     */
+    fun download(url: ByteArray, path: ByteArray): Boolean = try {
+        val file = File(String(path))
+        val have = if (file.exists()) file.length() else 0L
+        val conn = (java.net.URL(String(url)).openConnection() as java.net.HttpURLConnection).apply {
+            connectTimeout = 15_000
+            readTimeout = 30_000
+            instanceFollowRedirects = true
+            if (have > 0) setRequestProperty("Range", "bytes=$have-")
+        }
+        try {
+            val code = conn.responseCode
+            val append = code == 206
+            when {
+                code == 416 -> true // (already all there)
+                code != 200 && code != 206 -> false
+                else -> {
+                    java.io.FileOutputStream(file, append).use { out -> conn.inputStream.use { it.copyTo(out, 1 shl 16) } }
+                    true
+                }
+            }
+        } finally {
+            conn.disconnect()
+        }
+    } catch (e: Exception) {
+        false
+    }
 
     /** The app's cache folder (the thumbnails' cache goes in it). */
     fun cacheDir(): ByteArray = activity.cacheDir.absolutePath.toByteArray()

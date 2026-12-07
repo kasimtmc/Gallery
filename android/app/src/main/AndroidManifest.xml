@@ -2,11 +2,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- Nothing of the user's leaves the device: no library may add network access. (Plan 5b's model download is
-         the one exception it will allow, explicitly.) -->
-    <uses-permission
-        android:name="android.permission.INTERNET"
-        tools:node="remove" />
+    <!-- Network access for one thing only: the AI tools' models, downloaded when the user asks (Plan 5c, from
+         huggingface.co/kasimtmc/plyg-models). Nothing of the user's leaves the device: no photo, no usage data. -->
+    <uses-permission android:name="android.permission.INTERNET" />
 
     <!-- KompozR draws with Vulkan 1.1. -->
     <uses-feature

@@ -13,7 +13,7 @@ pub mod search;
 pub mod select;
 pub mod style;
 
-pub use models::{Model, Models, Style};
+pub use models::{Feature, Model, Models, Style};
 pub use ort;
 pub use select::Point;
 

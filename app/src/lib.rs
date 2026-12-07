@@ -3,6 +3,7 @@
 
 #![allow(non_snake_case)]
 
+pub mod downloads;
 pub mod platform;
 pub mod player;
 pub mod search;

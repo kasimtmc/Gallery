@@ -151,6 +151,9 @@ pub struct Models {
 
 type Sessions = Mutex<HashMap<Model, Arc<Mutex<Session>>>>;
 
+/// The sessions made (kept: loading one takes a while).
+static SESSIONS: OnceLock<Sessions> = OnceLock::new();
+
 impl Models {
     pub fn at(dir: PathBuf) -> Models {
         Models { dir }
@@ -178,7 +181,6 @@ impl Models {
         if !self.present(m) {
             return Err(format!("model missing: {}", m.file()).into());
         }
-        static SESSIONS: OnceLock<Sessions> = OnceLock::new();
         let path = self.path(m);
         let mut all = SESSIONS.get_or_init(Default::default).lock().unwrap();
         if let Some(s) = all.get(&m) {
@@ -204,5 +206,85 @@ impl Models {
         let s = Arc::new(Mutex::new(session));
         all.insert(m, s.clone());
         Ok(s)
+    }
+}
+
+/// What the user downloads at once: a tool's models.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Feature {
+    Background,
+    Select,
+    Erase,
+    Enhance,
+    Colorize,
+    Styles,
+    Sketch,
+    Faces,
+    Search,
+}
+
+impl Feature {
+    pub const ALL: [Feature; 9] = [
+        Feature::Background,
+        Feature::Select,
+        Feature::Erase,
+        Feature::Enhance,
+        Feature::Colorize,
+        Feature::Styles,
+        Feature::Sketch,
+        Feature::Faces,
+        Feature::Search,
+    ];
+
+    pub fn models(self) -> &'static [Model] {
+        match self {
+            Feature::Background => &[Model::BiRefNetLite],
+            Feature::Select => &[Model::SamEncoder, Model::SamDecoder],
+            Feature::Erase => &[Model::Lama],
+            Feature::Enhance => &[Model::Enhance],
+            Feature::Colorize => &[Model::Colorize],
+            Feature::Styles => &[
+                Model::Style(Style::Mosaic),
+                Model::Style(Style::Candy),
+                Model::Style(Style::RainPrincess),
+                Model::Style(Style::Udnie),
+                Model::Style(Style::Pointilism),
+            ],
+            Feature::Sketch => &[Model::Sketch],
+            Feature::Faces => &[Model::FaceDetect, Model::FaceRestore],
+            Feature::Search => &[Model::SearchImage, Model::SearchText, Model::SearchTokenizer],
+        }
+    }
+
+    /// Its download's size (bytes).
+    pub fn size(self) -> u64 {
+        self.models().iter().map(|m| m.size()).sum()
+    }
+}
+
+impl Models {
+    /// Whether all of the feature's models are here.
+    pub fn has(&self, f: Feature) -> bool {
+        f.models().iter().all(|m| self.present(*m))
+    }
+
+    /// Forgets the model's session (its file is about to go).
+    pub fn forget(&self, m: Model) {
+        if let Some(all) = SESSIONS.get() {
+            all.lock().unwrap().remove(&m);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_model_is_in_one_feature() {
+        for m in Model::ALL {
+            let n = Feature::ALL.iter().filter(|f| f.models().contains(&m)).count();
+            assert_eq!(n, 1, "{m:?}");
+        }
     }
 }
