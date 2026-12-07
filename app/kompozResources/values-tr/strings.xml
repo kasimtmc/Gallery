@@ -25,6 +25,14 @@
     <string name="day_header">%1$d %2$s %3$s</string>
     <string name="day_header_year">%1$d %2$s %4$d</string>
     <string name="month_header">%1$s %2$d</string>
+    <string name="all_photos">Tüm fotoğraflar</string>
+    <string name="camera">Kamera</string>
+    <string name="screenshots">Ekran görüntüleri</string>
+    <string name="more">Daha fazla</string>
+    <string name="full_date">%1$d %2$s, %3$d</string>
+    <string name="more_actions">Daha fazla</string>
+    <string name="set_as">Duvar kağıdı ya da kişi fotoğrafı yap</string>
+    <string name="open_with">Başka uygulamada aç</string>
     <string name="favorites">Favoriler</string>
     <string name="videos">Videolar</string>
     <string name="trash">Çöp kutusu</string>
@@ -136,6 +144,7 @@
     <string name="ai_no_models">Yapay zekâ modelleri bu cihazda henüz yok</string>
     <string name="ai_failed">Olmadı: %1$s</string>
     <string name="ai_selection_old">seçim geri almadan önceki resmin, yeniden seç</string>
+    <string name="photos_counts">%1$d fotoğraf ve %2$d video</string>
     <string name="search">Ara</string>
     <string name="search_hint">Ara: kedi, deniz kenarı, doğum günü…</string>
     <string name="search_indexing">Fotoğraflar taranıyor: %1$d / %2$d</string>

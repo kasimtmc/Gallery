@@ -104,16 +104,19 @@ pub fn SelectionBar(
     );
 }
 
-/// The viewer's bar for the item on screen: share, favorite, delete (in the trash: restore, delete forever).
+/// The viewer's bar for the item on screen: share, edit, favorite, delete and more (details, AirLink, set as, open
+/// with); in the trash: restore, delete forever.
 #[kompozable]
 pub fn ViewerBar(
     item: MediaItem,
     airlink: Option<gallery_index::airlink::AirLinkStatus>,
     on_edit: Rc<dyn Fn(MediaItem)>,
+    on_info: Rc<dyn Fn()>,
     #[default(Modifier)] modifier: Modifier,
 ) {
     let one = Rc::new(vec![item.clone()]);
     let picking = remember(|| mutable_state_of(false));
+    let menu = remember(|| mutable_state_of(false));
     if picking.get()
         && let Some(status) = airlink.clone()
     {
@@ -123,37 +126,86 @@ pub fn ViewerBar(
     Row(
         modifier = modifier
             .fill_max_width()
-            .background(Color::Black.copy(alpha = 0.4))
+            .background(Color::Black.copy(alpha = 0.35))
             .window_insets_padding(WindowInsets::navigation_bars())
-            .padding_hv(8.dp(), 4.dp()),
+            .padding_hv(8.dp(), 10.dp()),
         horizontal_arrangement = Arrangement::SpaceEvenly,
         content = move || {
             let (a, b, c) = (one.clone(), one.clone(), one.clone());
             if item.trashed {
                 Action(Icons::Filled::Restore(), string_resource(Res::string::restore()), Rc::new(move || bridge().trash(&a, false)), tint = Color::White);
                 Action(Icons::Filled::DeleteForever(), string_resource(Res::string::delete_forever()), Rc::new(move || bridge().delete_forever(&b)), tint = Color::White);
-            } else {
-                let fav = item.favorite;
-                if item.kind == gallery_index::MediaKind::Image {
-                    let (edit, it) = (on_edit.clone(), item.clone());
-                    Action(Icons::Filled::Edit(), string_resource(Res::string::edit()), Rc::new(move || edit(it.clone())), tint = Color::White);
-                }
-                Action(Icons::Filled::Share(), string_resource(Res::string::share()), Rc::new(move || bridge().share(&a)), tint = Color::White);
-                if crate::ui::send::can_send(&airlink) {
-                    let (it, st, p) = (one.clone(), airlink.clone(), picking.clone());
-                    Action(Icons::AutoMirrored::Filled::Send(), string_resource(Res::string::send_to_computer()), Rc::new(move || {
-                        let p = p.clone();
-                        crate::ui::send::send(&st, &it, &move || p.set(true));
-                    }), tint = Color::White);
-                }
-                Action(
-                    if fav { Icons::Filled::Favorite() } else { Icons::Outlined::FavoriteBorder() },
-                    string_resource(if fav { Res::string::unfavorite() } else { Res::string::favorite() }),
-                    Rc::new(move || bridge().set_favorite(&b, !fav)),
-                    tint = Color::White,
-                );
-                Action(Icons::Outlined::Delete(), string_resource(Res::string::delete()), Rc::new(move || bridge().trash(&c, true)), tint = Color::White);
+                return;
             }
+            let fav = item.favorite;
+            Action(Icons::Outlined::Share(), string_resource(Res::string::share()), Rc::new(move || bridge().share(&a)), tint = Color::White);
+            if item.kind == gallery_index::MediaKind::Image {
+                let (edit, it) = (on_edit.clone(), item.clone());
+                Action(Icons::Outlined::Edit(), string_resource(Res::string::edit()), Rc::new(move || edit(it.clone())), tint = Color::White);
+            }
+            Action(
+                if fav { Icons::Filled::Favorite() } else { Icons::Outlined::FavoriteBorder() },
+                string_resource(if fav { Res::string::unfavorite() } else { Res::string::favorite() }),
+                Rc::new(move || bridge().set_favorite(&b, !fav)),
+                tint = Color::White,
+            );
+            Action(Icons::Outlined::Delete(), string_resource(Res::string::delete()), Rc::new(move || bridge().trash(&c, true)), tint = Color::White);
+            // more: details, AirLink, set as, open with
+            let (m, info, it, st, p) = (menu.clone(), on_info.clone(), item.clone(), airlink.clone(), picking.clone());
+            Box(content = move || {
+                let m1 = m.clone();
+                Action(Icons::Filled::MoreHoriz(), string_resource(Res::string::more_actions()), Rc::new(move || m1.set(true)), tint = Color::White);
+                let (m2, m3, m4, m5, m6) = (m.clone(), m.clone(), m.clone(), m.clone(), m.clone());
+                let (info, it, st, p) = (info.clone(), it.clone(), st.clone(), p.clone());
+                DropdownMenu(
+                    expanded = m.get(),
+                    on_dismiss_request = move || m2.set(false),
+                    content = move || {
+                        let info = info.clone();
+                        let m3 = m3.clone();
+                        DropdownMenuItem(
+                            text = || Text(string_resource(Res::string::info())),
+                            leading_icon = Some(Rc::new(|| VectorIcon(Icons::Outlined::Info(), None)) as Rc<dyn Fn()>),
+                            on_click = move || {
+                                m3.set(false);
+                                info();
+                            },
+                        );
+                        if crate::ui::send::can_send(&st) {
+                            let (it, st, p, m4) = (it.clone(), st.clone(), p.clone(), m4.clone());
+                            DropdownMenuItem(
+                                text = || Text(string_resource(Res::string::send_to_computer())),
+                                leading_icon = Some(Rc::new(|| VectorIcon(Icons::AutoMirrored::Filled::Send(), None)) as Rc<dyn Fn()>),
+                                on_click = move || {
+                                    m4.set(false);
+                                    let p = p.clone();
+                                    crate::ui::send::send(&st, std::slice::from_ref(&it), &move || p.set(true));
+                                },
+                            );
+                        }
+                        if it.kind == gallery_index::MediaKind::Image {
+                            let (it, m5) = (it.clone(), m5.clone());
+                            DropdownMenuItem(
+                                text = || Text(string_resource(Res::string::set_as())),
+                                leading_icon = Some(Rc::new(|| VectorIcon(Icons::Filled::Wallpaper(), None)) as Rc<dyn Fn()>),
+                                on_click = move || {
+                                    m5.set(false);
+                                    bridge().set_as(&it);
+                                },
+                            );
+                        }
+                        let (it, m6) = (it.clone(), m6.clone());
+                        DropdownMenuItem(
+                            text = || Text(string_resource(Res::string::open_with())),
+                            leading_icon = Some(Rc::new(|| VectorIcon(Icons::AutoMirrored::Filled::OpenInNew(), None)) as Rc<dyn Fn()>),
+                            on_click = move || {
+                                m6.set(false);
+                                bridge().open_external(&it);
+                            },
+                        );
+                    },
+                );
+            });
         },
     );
 }

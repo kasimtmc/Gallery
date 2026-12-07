@@ -367,6 +367,20 @@ object GalleryBridge {
     fun viewExternal(id: Long, isVideo: Boolean) = viewElsewhere(contentUri(id, isVideo), if (isVideo) "video/*" else "image/*")
 
     /** `uri` in another app, never this one (it may be the default for photos and videos). */
+    /** The system's "use as" (wallpaper, contact photo…) for a photo of MediaStore's. */
+    fun setAs(id: Long) {
+        val uri = contentUri(id, false)
+        val intent = android.content.Intent(android.content.Intent.ACTION_ATTACH_DATA)
+            .setDataAndType(uri, activity.contentResolver.getType(uri) ?: "image/*")
+            .putExtra("mimeType", "image/*")
+            .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        try {
+            activity.startActivity(android.content.Intent.createChooser(intent, null))
+        } catch (e: Exception) {
+            // nothing to set it with
+        }
+    }
+
     private fun viewElsewhere(uri: Uri, mime: String) {
         val intent = android.content.Intent(android.content.Intent.ACTION_VIEW)
             .setDataAndType(uri, mime)

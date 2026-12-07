@@ -14,7 +14,16 @@ use std::sync::Arc;
 pub type OnOpen = Rc<dyn Fn(Rc<[usize]>, usize)>;
 
 #[kompozable]
-pub fn FilteredGrid(library: Library, filter: Filter, columns: MutableState<u32>, on_open: OnOpen) {
+pub fn FilteredGrid(
+    library: Library,
+    filter: Filter,
+    columns: MutableState<u32>,
+    on_open: OnOpen,
+    #[default(None)] header: Option<Rc<dyn Fn()>>,
+    #[default(0.dp())] bottom: Dp,
+    // told whether a selection is on (what floats over the bottom gives way to its bar)
+    #[default(None)] selecting: Option<MutableState<bool>>,
+) {
     let items = library.items.clone();
     let months = shows_months(columns.get());
     let key = (Arc::as_ptr(&items) as *const u8 as usize, months, filter);
@@ -70,6 +79,14 @@ pub fn FilteredGrid(library: Library, filter: Filter, columns: MutableState<u32>
         let at = order.iter().position(|&i| i == x).unwrap_or(0);
         on_open(order.clone(), at)
     });
+    if let Some(flag) = selecting.clone() {
+        let on = selection.get().is_active();
+        SideEffect(move || {
+            if flag.get() != on {
+                flag.set(on);
+            }
+        });
+    }
     let selected: Vec<MediaItem> = {
         let s = selection.get();
         if s.is_active() { items.iter().filter(|i| s.contains(i.id)).cloned().collect() } else { Vec::new() }
@@ -77,7 +94,7 @@ pub fn FilteredGrid(library: Library, filter: Filter, columns: MutableState<u32>
     Box(
         modifier = Modifier.fill_max_size(),
         content = move || {
-            MediaGrid(items.clone(), entries.clone(), columns.clone(), selection.clone(), open.clone());
+            MediaGrid(items.clone(), entries.clone(), columns.clone(), selection.clone(), open.clone(), header = header.clone(), bottom = bottom);
             if !selected.is_empty() {
                 let sel = selection.clone();
                 SelectionBar(

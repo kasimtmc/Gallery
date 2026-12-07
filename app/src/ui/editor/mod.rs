@@ -5,6 +5,7 @@ mod adjust;
 mod ai;
 mod crop;
 mod filters;
+pub mod tiles;
 
 use crate::Res;
 use crate::platform::{self, bridge};
@@ -183,7 +184,7 @@ pub fn Editor(item: MediaItem, on_close: Rc<dyn Fn()>) {
     Column(
         modifier = Modifier.fill_max_size().background(Color::Black),
         content = move || {
-            TopBar(history.clone(), leave.clone(), save.clone(), comparing.clone(), saving.get() == Saving::Busy);
+            TopBar(history.clone(), leave.clone(), save.clone(), saving.get() == Saving::Busy);
             Box(
                 modifier = Modifier.fill_max_width().weight(1.0),
                 content_alignment = Alignment::Center,
@@ -208,6 +209,19 @@ pub fn Editor(item: MediaItem, on_close: Rc<dyn Fn()>) {
                     if saving.get() == Saving::Busy || ai.get().busy {
                         IndeterminateCircularProgressIndicator();
                     }
+                    // before / after: the original while on
+                    let c = comparing.clone();
+                    Box(
+                        modifier = Modifier.align(Alignment::BottomEnd).padding(8.dp()),
+                        content = move || {
+                            let c = c.clone();
+                            IconToggleButton(
+                                checked = c.get(),
+                                on_checked_change = move |v| c.set(v),
+                                content = || VectorIcon(Icons::Filled::Compare(), Some(string_resource(Res::string::compare())), tint = Color::White),
+                            );
+                        },
+                    );
                 },
             );
             if saving.get() == Saving::Failed {
@@ -255,10 +269,10 @@ fn Preview(img: Arc<RgbaImage>) {
 }
 
 #[kompozable]
-fn TopBar(history: MutableState<History>, on_close: Rc<dyn Fn()>, on_save: Rc<dyn Fn(bool)>, comparing: MutableState<bool>, busy: bool) {
+fn TopBar(history: MutableState<History>, on_close: Rc<dyn Fn()>, on_save: Rc<dyn Fn(bool)>, busy: bool) {
     let menu = remember(|| mutable_state_of(false));
     Row(
-        modifier = Modifier.fill_max_width().window_insets_padding(WindowInsets::status_bars()).padding(4.dp()),
+        modifier = Modifier.fill_max_width().window_insets_padding(WindowInsets::status_bars()).padding_hv(8.dp(), 8.dp()),
         vertical_alignment = Alignment::CenterVertically,
         content = move || {
             let close = on_close.clone();
@@ -266,7 +280,8 @@ fn TopBar(history: MutableState<History>, on_close: Rc<dyn Fn()>, on_save: Rc<dy
                 on_click = move || close(),
                 content = || VectorIcon(Icons::Filled::Close(), Some(string_resource(Res::string::back())), tint = Color::White),
             );
-            Spacer(modifier = Modifier.weight(1.0));
+            // (a thin line between leaving and undoing)
+            Box(modifier = Modifier.padding_hv(4.dp(), 0.dp()).width(1.dp()).height(22.dp()).background(Color::White.copy(alpha = 0.35)));
             let h = history.get();
             let (u, r) = (history.clone(), history.clone());
             IconButton(
@@ -287,19 +302,21 @@ fn TopBar(history: MutableState<History>, on_close: Rc<dyn Fn()>, on_save: Rc<dy
                 enabled = h.can_redo(),
                 content = || VectorIcon(Icons::AutoMirrored::Filled::Redo(), Some(string_resource(Res::string::redo())), tint = Color::White),
             );
-            let c = comparing.clone();
-            IconToggleButton(
-                checked = comparing.get(),
-                on_checked_change = move |v| c.set(v),
-                content = || VectorIcon(Icons::Filled::Compare(), Some(string_resource(Res::string::compare())), tint = Color::White),
-            );
+            Spacer(modifier = Modifier.weight(1.0));
             let m = menu.clone();
+            let can_save = !busy && history.get().changed();
             Box(content = move || {
                 let m2 = m.clone();
-                Button(
+                TextButton(
                     on_click = move || m2.set(true),
-                    enabled = !busy && history.get().changed(),
-                    content = || Text(string_resource(Res::string::save())),
+                    enabled = can_save,
+                    content = move || {
+                        Text(
+                            string_resource(Res::string::save()),
+                            color = if can_save { Color::White } else { Color::White.copy(alpha = 0.4) },
+                            style = MaterialTheme::typography().title_medium,
+                        )
+                    },
                 );
                 let (m3, m4, m5, s1, s2) = (m.clone(), m.clone(), m.clone(), on_save.clone(), on_save.clone());
                 DropdownMenu(
@@ -328,25 +345,22 @@ fn TopBar(history: MutableState<History>, on_close: Rc<dyn Fn()>, on_save: Rc<dy
     );
 }
 
+/// The sections, in the order they are shown.
+const TABS: [Tab; 4] = [Tab::Ai, Tab::Crop, Tab::Adjust, Tab::Filters];
+
 #[kompozable]
 fn Tabs(tab: MutableState<Tab>) {
-    NavigationBar(
-        container_color = Color::Black,
-        content = move || {
-            for (this, icon, label) in [
-                (Tab::Crop, Icons::Filled::Crop(), Res::string::tab_crop()),
-                (Tab::Adjust, Icons::Filled::Tune(), Res::string::tab_adjust()),
-                (Tab::Filters, Icons::Filled::Palette(), Res::string::tab_filters()),
-                (Tab::Ai, Icons::Filled::AutoAwesome(), Res::string::tab_ai()),
-            ] {
-                let tab = tab.clone();
-                NavigationBarItem(
-                    selected = tab.get() == this,
-                    on_click = move || tab.set(this),
-                    icon = move || VectorIcon(icon.clone(), None),
-                    label = Some(Rc::new(move || Text(string_resource(label.clone())))),
-                );
-            }
-        },
-    );
+    let names: Vec<String> = TABS
+        .iter()
+        .map(|t| {
+            string_resource(match t {
+                Tab::Ai => Res::string::tab_ai(),
+                Tab::Crop => Res::string::tab_crop(),
+                Tab::Adjust => Res::string::tab_adjust(),
+                Tab::Filters => Res::string::tab_filters(),
+            })
+        })
+        .collect();
+    let chosen = TABS.iter().position(|t| *t == tab.get()).unwrap_or(0);
+    tiles::SectionStrip(names, chosen, Rc::new(move |i| tab.set(TABS[i])));
 }

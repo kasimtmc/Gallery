@@ -26,6 +26,14 @@
     <string name="day_header">%2$s %1$d, %3$s</string>
     <string name="day_header_year">%2$s %1$d, %4$d</string>
     <string name="month_header">%1$s %2$d</string>
+    <string name="all_photos">All photos</string>
+    <string name="camera">Camera</string>
+    <string name="screenshots">Screenshots</string>
+    <string name="more">More</string>
+    <string name="full_date">%2$s %1$d, %3$d</string>
+    <string name="more_actions">More</string>
+    <string name="set_as">Set as wallpaper or contact photo</string>
+    <string name="open_with">Open with another app</string>
     <string name="favorites">Favorites</string>
     <string name="videos">Videos</string>
     <string name="trash">Trash</string>
@@ -137,6 +145,7 @@
     <string name="ai_no_models">The AI models aren\'t on this device yet</string>
     <string name="ai_failed">It didn\'t work: %1$s</string>
     <string name="ai_selection_old">the selection is of the picture before the undo, select again</string>
+    <string name="photos_counts">%1$d photos and %2$d videos</string>
     <string name="search">Search</string>
     <string name="search_hint">Search: cat, seaside, birthday…</string>
     <string name="search_indexing">Getting to know your photos: %1$d of %2$d</string>

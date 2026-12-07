@@ -95,61 +95,110 @@ pub fn Shell(library: Library, on_open: OnOpen) {
                     stack.set(s);
                 })
             };
+            let search_stack = stack.clone();
+            let open_search: Rc<dyn Fn()> = Rc::new(move || {
+                let mut st = search_stack.get();
+                st.push(Screen::Search);
+                search_stack.set(st);
+            });
+            // the photos' title and counts, at the top of the grid (scrolling with it)
+            let (photos, videos) = library.items.iter().filter(|i| !i.trashed).fold((0, 0), |(p, v), i| {
+                if i.kind == gallery_index::MediaKind::Video { (p, v + 1) } else { (p + 1, v) }
+            });
+            let header: Rc<dyn Fn()> = Rc::new(move || PhotosHeader(photos, videos));
             let tab_bar = tab.clone();
-            let (tab_top, search_stack) = (tab.clone(), stack.clone());
-            Scaffold(
-                top_bar = move || {
-                    // the photos' tab: its title and search (without its models, search offers to download them)
-                    if tab_top.get() != 0 {
+            let selecting = remember(|| mutable_state_of(false));
+            Box(
+                modifier = Modifier.fill_max_size().background(MaterialTheme::color_scheme().background),
+                content = move || {
+                    if tab.get() == 0 {
+                        FilteredGrid(
+                            library.clone(),
+                            Filter::All,
+                            photo_columns.clone(),
+                            on_open.clone(),
+                            header = Some(header.clone()),
+                            bottom = 96.dp(),
+                            selecting = Some(selecting.clone()),
+                        );
+                        // search, over the grid's top
+                        let search = open_search.clone();
+                        Row(
+                            modifier = Modifier.align(Alignment::TopEnd).window_insets_padding(WindowInsets::status_bars()).padding(8.dp()),
+                            content = move || {
+                                let search = search.clone();
+                                IconButton(
+                                    on_click = move || search(),
+                                    content = || VectorIcon(Icons::Filled::Search(), Some(string_resource(Res::string::search()))),
+                                );
+                            },
+                        );
+                    } else {
+                        AlbumsScreen(library.clone(), open_album.clone());
+                    }
+                    // the tabs: a pill floating over the bottom (a selection's bar in its place)
+                    if tab.get() == 0 && selecting.get() {
                         return;
                     }
-                    let s = search_stack.clone();
-                    TopAppBar(
-                        title = || Text(string_resource(Res::string::tab_photos())),
-                        actions = move || {
-                            let s = s.clone();
-                            IconButton(
-                                on_click = move || {
-                                    let mut st = s.get();
-                                    st.push(Screen::Search);
-                                    s.set(st);
-                                },
-                                content = || VectorIcon(Icons::Filled::Search(), Some(string_resource(Res::string::search()))),
-                            );
-                        },
-                    );
-                },
-                bottom_bar = move || {
-                    let tab = tab_bar.clone();
-                    NavigationBar(content = move || {
-                        NavigationBarItem(
-                            selected = tab.get() == 0,
-                            on_click = || tab.set(0),
-                            icon = || VectorIcon(Icons::Filled::PhotoLibrary(), None),
-                            label = Some(Rc::new(|| Text(string_resource(Res::string::tab_photos())))),
-                        );
-                        NavigationBarItem(
-                            selected = tab.get() == 1,
-                            on_click = || tab.set(1),
-                            icon = || VectorIcon(Icons::Filled::PhotoAlbum(), None),
-                            label = Some(Rc::new(|| Text(string_resource(Res::string::tab_albums())))),
-                        );
-                    });
-                },
-                content = move |padding: PaddingValues| {
-                    let (library, on_open, open_album) = (library.clone(), on_open.clone(), open_album.clone());
+                    let t = tab_bar.clone();
                     Box(
-                        modifier = Modifier.padding_values(padding),
-                        content = move || {
-                            if tab.get() == 0 {
-                                FilteredGrid(library.clone(), Filter::All, photo_columns.clone(), on_open.clone());
-                            } else {
-                                AlbumsScreen(library.clone(), open_album.clone());
-                            }
-                        },
+                        modifier = Modifier.align(Alignment::BottomCenter).window_insets_padding(WindowInsets::navigation_bars()).padding_sides(bottom = 16.dp()),
+                        content = move || TabPill(t.clone()),
                     );
                 },
             );
         }
     }
+}
+
+/// The photos' title and how many there are.
+#[kompozable]
+fn PhotosHeader(photos: usize, videos: usize) {
+    Column(
+        modifier = Modifier.fill_max_width().window_insets_padding(WindowInsets::status_bars()).padding_sides(start = 24.dp(), top = 64.dp(), end = 24.dp(), bottom = 8.dp()),
+        content = move || {
+            Text(string_resource(Res::string::tab_photos()), style = MaterialTheme::typography().display_small);
+            Text(
+                string_resource_formatted(Res::string::photos_counts(), &[&photos, &videos]),
+                style = MaterialTheme::typography().body_large,
+                color = MaterialTheme::color_scheme().on_surface_variant,
+                text_align = TextAlign::Center,
+                modifier = Modifier.fill_max_width().padding_sides(top = 40.dp(), bottom = 8.dp()),
+            );
+        },
+    );
+}
+
+/// The two tabs (photos, albums) as icons in a pill.
+#[kompozable]
+fn TabPill(tab: MutableState<i32>) {
+    let colors = MaterialTheme::color_scheme();
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(50.dp()))
+            .background(colors.surface_container_highest.copy(alpha = 0.94))
+            .padding_hv(28.dp(), 6.dp()),
+        horizontal_arrangement = Arrangement::spaced_by(56.dp()),
+        vertical_alignment = Alignment::CenterVertically,
+        content = move || {
+            for (i, icon, label) in [
+                (0, Icons::Filled::PhotoLibrary(), Res::string::tab_photos()),
+                (1, Icons::Filled::PhotoAlbum(), Res::string::tab_albums()),
+            ] {
+                let t = tab.clone();
+                let on = tab.get() == i;
+                IconButton(
+                    on_click = move || t.set(i),
+                    content = move || {
+                        VectorIcon(
+                            icon.clone(),
+                            Some(string_resource(label.clone())),
+                            tint = if on { colors.on_surface } else { colors.on_surface.copy(alpha = 0.45) },
+                            modifier = Modifier.size(28.dp()),
+                        )
+                    },
+                );
+            }
+        },
+    );
 }

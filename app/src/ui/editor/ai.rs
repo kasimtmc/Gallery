@@ -274,8 +274,8 @@ impl Tools {
     }
 }
 
-/// A tool's chip: what it does, its label, its icon, the mode it shows as selected in (a mode's tool).
-type Chip = (Action, StringResource, fn() -> ImageVector, Option<Mode>);
+/// A tool's tile: what it does, its label, its icon, the mode it shows as selected in (a mode's tool), its colour.
+type Chip = (Action, StringResource, fn() -> ImageVector, Option<Mode>, Color);
 
 /// "341 MB".
 fn megabytes(bytes: u64) -> String {
@@ -392,62 +392,62 @@ pub fn AiTools(history: MutableState<History>, bases: MutableState<Bases>, ai: M
                 Mode::Styles => {
                     Text(string_resource(Res::string::ai_styles_hint()), color = Color::White);
                     let t = tools.clone();
-                    LazyRow(
-                        horizontal_arrangement = Arrangement::spaced_by(8.dp()),
-                        content = move |this: &mut LazyListScope| {
-                            for s in Style::ALL {
+                    super::tiles::TileRow(Rc::new(move |this: &mut LazyListScope| {
+                        use super::tiles::tint;
+                        for (s, color) in Style::ALL.into_iter().zip([tint::ORANGE, tint::PINK, tint::BLUE, tint::PURPLE, tint::YELLOW]) {
+                            let t = t.clone();
+                            this.item(content = move || {
                                 let t = t.clone();
-                                this.item(content = move || {
-                                    let t = t.clone();
-                                    AssistChip(enabled = !busy, on_click = move || t.request(Action::Style(s)), label = || Text(style_name(s)));
-                                });
-                            }
-                        },
-                    );
+                                super::tiles::ToolTile(
+                                    Icons::Filled::Palette(),
+                                    style_name(s),
+                                    color,
+                                    Rc::new(move || t.request(Action::Style(s))),
+                                    enabled = !busy,
+                                );
+                            });
+                        }
+                    }));
                 }
                 Mode::None => {}
             }
             // every tool, its models here or not (not: asked for when it is pressed)
             let mode = st.mode;
             let t = tools.clone();
-            LazyRow(
-                horizontal_arrangement = Arrangement::spaced_by(8.dp()),
-                content = move |this: &mut LazyListScope| {
-                    let chips: [Chip; 9] = [
-                        (Action::Background, Res::string::ai_remove_background(), || Icons::Filled::PersonRemove(), None),
-                        (Action::Select, Res::string::ai_select(), || Icons::Filled::TouchApp(), Some(Mode::Select)),
-                        (Action::Brush, Res::string::ai_brush(), || Icons::Filled::Brush(), Some(Mode::Brush)),
-                        (Action::Enhance, Res::string::ai_enhance(), || Icons::Filled::AutoFixHigh(), None),
-                        (Action::Colorize, Res::string::ai_colorize(), || Icons::Filled::Colorize(), None),
-                        (Action::Styles, Res::string::ai_styles(), || Icons::Filled::Palette(), Some(Mode::Styles)),
-                        (Action::Faces, Res::string::ai_faces(), || Icons::Filled::Face(), None),
-                        (Action::Sketch, Res::string::ai_sketch(), || Icons::Filled::Draw(), None),
-                        (Action::Background, Res::string::models_open(), || Icons::Filled::Download(), None),
-                    ];
-                    for (i, (action, label, icon, chip_mode)) in chips.into_iter().enumerate() {
+            super::tiles::TileRow(Rc::new(move |this: &mut LazyListScope| {
+                use super::tiles::tint;
+                let chips: [Chip; 9] = [
+                    (Action::Background, Res::string::ai_remove_background(), || Icons::Filled::PersonRemove(), None, tint::CYAN),
+                    (Action::Select, Res::string::ai_select(), || Icons::Filled::TouchApp(), Some(Mode::Select), tint::GREEN),
+                    (Action::Brush, Res::string::ai_brush(), || Icons::Filled::Brush(), Some(Mode::Brush), tint::RED),
+                    (Action::Enhance, Res::string::ai_enhance(), || Icons::Filled::AutoFixHigh(), None, tint::TEAL),
+                    (Action::Colorize, Res::string::ai_colorize(), || Icons::Filled::Colorize(), None, tint::ORANGE),
+                    (Action::Styles, Res::string::ai_styles(), || Icons::Filled::Palette(), Some(Mode::Styles), tint::PURPLE),
+                    (Action::Faces, Res::string::ai_faces(), || Icons::Filled::Face(), None, tint::PINK),
+                    (Action::Sketch, Res::string::ai_sketch(), || Icons::Filled::Draw(), None, tint::YELLOW),
+                    (Action::Background, Res::string::models_open(), || Icons::Filled::Download(), None, tint::GREY),
+                ];
+                for (i, (action, label, icon, chip_mode, color)) in chips.into_iter().enumerate() {
+                    let t = t.clone();
+                    this.item(content = move || {
                         let t = t.clone();
-                        this.item(content = move || {
-                            let t = t.clone();
-                            let leading = Some(Rc::new(move || VectorIcon(icon(), None, modifier = Modifier.size(18.dp()))) as Rc<dyn Fn()>);
-                            let label = label.clone();
-                            if i == 8 {
-                                // the models' screen (to see and delete them)
-                                AssistChip(on_click = || crate::ui::models::open(), label = move || Text(string_resource(label.clone())), leading_icon = leading);
-                            } else if let Some(cm) = chip_mode {
-                                FilterChip(
-                                    selected = mode == cm,
-                                    enabled = !busy,
-                                    on_click = move || t.request(action),
-                                    label = move || Text(string_resource(label.clone())),
-                                    leading_icon = leading,
-                                );
-                            } else {
-                                AssistChip(enabled = !busy, on_click = move || t.request(action), label = move || Text(string_resource(label.clone())), leading_icon = leading);
-                            }
-                        });
-                    }
-                },
-            );
+                        let text = string_resource(label.clone());
+                        if i == 8 {
+                            // the models' screen (to see and delete them)
+                            super::tiles::ToolTile(icon(), text, color, Rc::new(crate::ui::models::open));
+                        } else {
+                            super::tiles::ToolTile(
+                                icon(),
+                                text,
+                                color,
+                                Rc::new(move || t.request(action)),
+                                selected = chip_mode.is_some_and(|cm| mode == cm),
+                                enabled = !busy,
+                            );
+                        }
+                    });
+                }
+            }));
             // the question: download this tool's models?
             if let Some(action) = st.asking {
                 let size: u64 = action.missing(&models()).iter().map(|f| f.size()).sum();

@@ -41,6 +41,10 @@ pub fn MediaGrid(
     columns: MutableState<u32>,
     selection: MutableState<Selection>,
     on_open: Rc<dyn Fn(usize)>,
+    // what goes above the first day (the photos' title and counts), scrolling with the grid
+    #[default(None)] header: Option<Rc<dyn Fn()>>,
+    // room left under the last row (for what floats over the grid's bottom)
+    #[default(0.dp())] bottom: Dp,
 ) {
     let grid = remember_lazy_grid_state();
     // While a drag selects, the grid doesn't scroll (its scroll would take the drag).
@@ -134,7 +138,15 @@ pub fn MediaGrid(
             .pointer_input(Rc::as_ptr(&entries) as usize, drag_select),
         horizontal_arrangement = Arrangement::spaced_by(2.dp()),
         vertical_arrangement = Some(Arrangement::spaced_by(2.dp())),
+        content_padding = PaddingValues::new(0.dp(), 0.dp(), 0.dp(), bottom),
         content = move |this: &mut LazyGridScope| {
+            if let Some(header) = header.clone() {
+                this.item(
+                    key = Some(LazyKey::from("header".to_string())),
+                    span = Some(Rc::new(|s: &LazyGridItemSpanScope| GridItemSpan(s.max_line_span()))),
+                    content = move || header(),
+                );
+            }
             let (keys, spans, types, cells) = (entries.clone(), entries.clone(), entries.clone(), entries.clone());
             let (items_k, items_c, on_open, selection) = (items.clone(), items.clone(), on_open.clone(), selection.clone());
             this.items(
@@ -178,7 +190,7 @@ pub fn MediaGrid(
                         let selecting = selection.get().is_active();
                         Text(
                             header_text(entry),
-                            style = MaterialTheme::typography().title_small,
+                            style = MaterialTheme::typography().title_large,
                             modifier = Modifier
                                 .fill_max_width()
                                 .clickable(enabled = selecting, on_click = move || {
@@ -186,7 +198,7 @@ pub fn MediaGrid(
                                     s.toggle_all(&ids);
                                     sel.set(s);
                                 })
-                                .padding_hv(12.dp(), 14.dp()),
+                                .padding_sides(start = 16.dp(), top = 20.dp(), end = 16.dp(), bottom = 10.dp()),
                         );
                     }
                 },

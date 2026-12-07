@@ -31,6 +31,19 @@ pub fn header_text(entry: GridEntry) -> String {
     }
 }
 
+/// A moment as the viewer's title shows it: "6 Aralık, 2026" and "19:45" (local time).
+#[kompozable]
+pub fn full_date(ms: i64) -> (String, String) {
+    use chrono::{Datelike, Timelike};
+    let months = string_array_resource(Res::array::months());
+    let t = chrono::DateTime::from_timestamp_millis(ms).unwrap_or_default().with_timezone(&chrono::Local);
+    let month = months.get(t.month0() as usize).cloned().unwrap_or_default();
+    (
+        string_resource_formatted(Res::string::full_date(), &[&(t.day() as i32), &month, &t.year()]),
+        format!("{:02}:{:02}", t.hour(), t.minute()),
+    )
+}
+
 pub fn duration_text(ms: u64) -> String {
     format_duration(ms)
 }

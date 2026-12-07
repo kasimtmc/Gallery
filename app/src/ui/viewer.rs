@@ -8,8 +8,8 @@ use crate::Res;
 use crate::state::Library;
 use crate::thumbs::{ThumbState, remember_thumbnail};
 use crate::ui::info_sheet::InfoSheet;
-use crate::ui::labels::header_text;
-use gallery_index::{GridEntry, MediaItem, MediaKind, viewer_index_after_removal};
+use crate::ui::labels::full_date;
+use gallery_index::{MediaItem, MediaKind, viewer_index_after_removal};
 use kompoz::prelude::*;
 use kompoz::coil::StateListener;
 use std::collections::HashMap;
@@ -154,14 +154,21 @@ pub fn Viewer(
             );
             // (the bars stay out of a drag down)
             if bars.get() && !pulled {
-                let (close, info, current) = (on_close.clone(), info.clone(), current.clone());
-                TopBar(current, close, Rc::new(move || info.set(true)));
+                let (close, current) = (on_close.clone(), current.clone());
+                TopBar(current, close);
             }
             if bars.get()
                 && !pulled
                 && let Some(item) = current.clone()
             {
-                crate::ui::actions::ViewerBar(item, library.airlink.clone(), on_edit.clone(), modifier = Modifier.align(Alignment::BottomCenter));
+                let info = info.clone();
+                crate::ui::actions::ViewerBar(
+                    item,
+                    library.airlink.clone(),
+                    on_edit.clone(),
+                    Rc::new(move || info.set(true)),
+                    modifier = Modifier.align(Alignment::BottomCenter),
+                );
             }
             if info.get()
                 && let Some(item) = current.clone()
@@ -174,22 +181,17 @@ pub fn Viewer(
 }
 
 #[kompozable]
-fn TopBar(item: Option<MediaItem>, on_back: Rc<dyn Fn()>, on_info: Rc<dyn Fn()>) {
-    let title = match &item {
-        Some(i) => header_text(GridEntry::Day(
-            chrono::DateTime::from_timestamp_millis(i.sort_time_ms())
-                .unwrap_or_default()
-                .with_timezone(&chrono::Local)
-                .date_naive(),
-        )),
-        None => String::new(),
+fn TopBar(item: Option<MediaItem>, on_back: Rc<dyn Fn()>) {
+    let (date, time) = match &item {
+        Some(i) => full_date(i.sort_time_ms()),
+        None => (String::new(), String::new()),
     };
     Row(
         modifier = Modifier
             .fill_max_width()
-            .background(Color::Black.copy(alpha = 0.4))
+            .background(Color::Black.copy(alpha = 0.35))
             .window_insets_padding(WindowInsets::status_bars())
-            .padding_hv(4.dp(), 4.dp()),
+            .padding_hv(8.dp(), 10.dp()),
         vertical_alignment = Alignment::CenterVertically,
         content = move || {
             let back = on_back.clone();
@@ -203,12 +205,11 @@ fn TopBar(item: Option<MediaItem>, on_back: Rc<dyn Fn()>, on_info: Rc<dyn Fn()>)
                     )
                 },
             );
-            Text(title.clone(), color = Color::White, modifier = Modifier.weight(1.0));
-            let info = on_info.clone();
-            IconButton(
-                on_click = move || info(),
-                content = || {
-                    VectorIcon(Icons::Outlined::Info(), Some(string_resource(Res::string::info())), tint = Color::White)
+            Column(
+                modifier = Modifier.weight(1.0).padding_sides(start = 8.dp()),
+                content = move || {
+                    Text(date.clone(), color = Color::White, style = MaterialTheme::typography().headline_small, max_lines = 1);
+                    Text(time.clone(), color = Color::White.copy(alpha = 0.75), style = MaterialTheme::typography().body_medium);
                 },
             );
         },

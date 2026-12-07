@@ -4,6 +4,20 @@ use crate::Res;
 use gallery_edit::{History, Tool};
 use kompoz::prelude::*;
 
+fn icon(t: Tool) -> ImageVector {
+    match t {
+        Tool::Exposure => Icons::Filled::Exposure(),
+        Tool::Contrast => Icons::Filled::Contrast(),
+        Tool::Highlights => Icons::Filled::WbSunny(),
+        Tool::Shadows => Icons::Filled::Gradient(),
+        Tool::Temperature => Icons::Filled::Thermostat(),
+        Tool::Tint => Icons::Filled::InvertColors(),
+        Tool::Saturation => Icons::Filled::Opacity(),
+        Tool::Sharpness => Icons::Filled::Details(),
+        Tool::Vignette => Icons::Filled::Vignette(),
+    }
+}
+
 fn label(t: Tool) -> StringResource {
     match t {
         Tool::Exposure => Res::string::tool_exposure(),
@@ -50,29 +64,24 @@ pub fn AdjustTools(history: MutableState<History>) {
                     h2.set(h);
                 })),
             );
-            LazyRow(
-                horizontal_arrangement = Arrangement::spaced_by(8.dp()),
-                content = move |this: &mut LazyListScope| {
+            let (tool, history) = (tool.clone(), history.clone());
+            super::tiles::TileRow(std::rc::Rc::new(move |this: &mut LazyListScope| {
+                for x in Tool::ALL {
                     let (tool, history) = (tool.clone(), history.clone());
-                    this.items_list(
-                        Tool::ALL.to_vec(),
-                        item_content = move |x: &Tool| {
-                            let (x, tool) = (*x, tool.clone());
-                            let changed = history.get().shown().adjust.get(x) != 0.0;
-                            FilterChip(
-                                selected = tool.get() == x,
-                                on_click = move || tool.set(x),
-                                label = move || Text(string_resource(label(x))),
-                                leading_icon = if changed {
-                                    Some(std::rc::Rc::new(|| VectorIcon(Icons::Filled::Circle(), None, modifier = Modifier.size(8.dp()))) as std::rc::Rc<dyn Fn()>)
-                                } else {
-                                    None
-                                },
-                            );
-                        },
-                    );
-                },
-            );
+                    this.item(content = move || {
+                        let changed = history.get().shown().adjust.get(x) != 0.0;
+                        let t = tool.clone();
+                        super::tiles::ToolTile(
+                            icon(x),
+                            string_resource(label(x)),
+                            Color::White,
+                            std::rc::Rc::new(move || t.set(x)),
+                            selected = tool.get() == x,
+                            marked = changed,
+                        );
+                    });
+                }
+            }));
         },
     );
 }

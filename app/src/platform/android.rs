@@ -209,6 +209,10 @@ impl Bridge for Android {
         });
     }
 
+    fn set_as(&self, item: &MediaItem) {
+        self.call(c"setAs", c"(J)V", |env, obj, m| env.call_void(obj, m, &[jvalue::from(item.id)]).then_some(()));
+    }
+
     fn download(&self, url: &str, to: &Path) -> bool {
         self.call(c"download", c"([B[B)Z", |env, obj, m| {
             let (u, p) = (env.new_bytes(url.as_bytes())?, env.new_bytes(to.to_string_lossy().as_bytes())?);

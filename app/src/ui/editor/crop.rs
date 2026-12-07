@@ -172,30 +172,44 @@ pub fn CropTools(history: MutableState<History>, source: Option<(u32, u32)>) {
                 },
             );
             let (a, b, c) = (history.clone(), history.clone(), history.clone());
-            Row(
-                modifier = Modifier.fill_max_width(),
-                horizontal_arrangement = Arrangement::SpaceEvenly,
-                content = move || {
-                    let (a, b, c) = (a.clone(), b.clone(), c.clone());
-                    TextButton(
-                        on_click = move || edit(&a, |st| {
+            super::tiles::TileRow(std::rc::Rc::new(move |this: &mut LazyListScope| {
+                let (a, b, c) = (a.clone(), b.clone(), c.clone());
+                this.item(content = move || {
+                    let a = a.clone();
+                    super::tiles::ToolTile(
+                        Icons::Filled::Rotate90DegreesCcw(),
+                        string_resource(Res::string::rotate()),
+                        Color::White,
+                        std::rc::Rc::new(move || edit(&a, |st| {
                             st.quarter_turns = (st.quarter_turns + 1) % 4;
                             st.crop = None;
-                        }),
-                        content = || Text(string_resource(Res::string::rotate())),
+                        })),
                     );
-                    TextButton(on_click = move || edit(&b, |st| st.flip_h = !st.flip_h), content = || Text(string_resource(Res::string::flip())));
-                    TextButton(
-                        on_click = move || edit(&c, |st| {
+                });
+                this.item(content = move || {
+                    let b = b.clone();
+                    super::tiles::ToolTile(
+                        Icons::Filled::Flip(),
+                        string_resource(Res::string::flip()),
+                        Color::White,
+                        std::rc::Rc::new(move || edit(&b, |st| st.flip_h = !st.flip_h)),
+                    );
+                });
+                this.item(content = move || {
+                    let c = c.clone();
+                    super::tiles::ToolTile(
+                        Icons::Filled::Restore(),
+                        string_resource(Res::string::reset()),
+                        Color::White,
+                        std::rc::Rc::new(move || edit(&c, |st| {
                             st.crop = None;
                             st.quarter_turns = 0;
                             st.flip_h = false;
                             st.straighten = 0.0;
-                        }),
-                        content = || Text(string_resource(Res::string::reset())),
+                        })),
                     );
-                },
-            );
+                });
+            }));
         },
     );
 }
