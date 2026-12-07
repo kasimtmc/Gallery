@@ -137,7 +137,13 @@ pub fn Editor(item: MediaItem, on_close: Rc<dyn Fn()>) {
         let (c, s) = (done_close.clone(), done_saving.clone());
         platform::set_on_request_result(Some(Box::new(move |code, ok| {
             if code == platform::REQUEST_OVERWRITE {
-                if ok { c() } else { s.set(Saving::No) }
+                if ok {
+                    // the loader keeps pictures by their path, which stays: the old one would show
+                    kompoz::coil::clear_image_cache();
+                    c()
+                } else {
+                    s.set(Saving::No)
+                }
             }
         })));
         on_dispose(|| platform::set_on_request_result(None))

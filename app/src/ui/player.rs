@@ -1,13 +1,16 @@
 //! The video player's screen: the picture (mpv's own surface, under the UI), the controls over it, the gestures.
 //! A tap shows or hides the controls (they hide after 3 s of playing); double tap on the left or right seeks
-//! 10 s; a horizontal drag seeks; a vertical drag on the right changes the volume.
+//! 10 s; a horizontal drag seeks; a vertical drag on the left changes the brightness, on the right the volume.
+//! Turned as the phone is held (its sensor, whatever the app's lock); full screen by its button (the system bars
+//! hidden); picture-in-picture
+//! by its button or by itself when the user leaves while it plays, with a play/pause action and no controls there.
 
 use crate::Res;
 use crate::player::Player;
 use crate::ui::labels::duration_text;
 use crate::ui::track_sheet::TrackSheet;
 use kompoz::prelude::*;
-use kompoz::ui::input::PointerInputScope;
+use kompoz::ui::input::{PointerInputChange, PointerInputScope};
 use plyg_mpv::player::{level_from_drag, next_speed, seek_from_drag};
 use std::rc::Rc;
 
@@ -17,7 +20,11 @@ enum Drag {
     None,
     Seek { from_ms: i64, dx: f32 },
     Volume { from: f32, dy: f32 },
+    Brightness { from: f32, dy: f32 },
 }
+
+/// The brightness a first drag starts from while the system's is in use (the app can't read that one).
+const BRIGHTNESS_START: f32 = 0.5;
 
 #[kompozable]
 pub fn PlayerScreen(source: String, title: String, on_close: Rc<dyn Fn()>) {
@@ -36,13 +43,15 @@ pub fn PlayerScreen(source: String, title: String, on_close: Rc<dyn Fn()>) {
     // AirLink's fling sends the video (a file; one another app gave as a descriptor can't be passed on).
     let shown_source = source.clone();
     DisposableEffect(source.clone(), || {
+        // (what the screen under it showed, put back as it closes)
+        let before = crate::platform::shown_now();
         let shown = if shown_source.starts_with("fd") {
             Vec::new()
         } else {
             vec![crate::platform::Shown::File { path: shown_source.clone().into(), mime: "video/*".into() }]
         };
-        crate::platform::bridge().set_shown(&shown);
-        on_dispose(|| crate::platform::bridge().set_shown(&[]))
+        crate::platform::set_shown(&shown);
+        on_dispose(move || crate::platform::set_shown(&before))
     });
     let Some(player) = player else {
         Box(
@@ -52,13 +61,56 @@ pub fn PlayerScreen(source: String, title: String, on_close: Rc<dyn Fn()>) {
         );
         return;
     };
+    // Leaving the screen stops it (Android keeps picture-in-picture's parameters: they are cleared too).
+    let (stopping, leaving_activity) = (player.clone(), LocalActivity.current());
+    DisposableEffect(source.clone(), move || {
+        let (p, a) = (stopping.clone(), leaving_activity.clone());
+        on_dispose(move || {
+            p.stop();
+            if let Some(activity) = &a {
+                activity.set_picture_in_picture_params(
+                    &PictureInPictureParamsBuilder().set_auto_enter_enabled(false).set_actions(Vec::new()).build(),
+                );
+            }
+        })
+    });
     let state = player.state.get();
     let controls = remember(|| mutable_state_of(true));
     let tracks_open = remember(|| mutable_state_of(false));
     let looping = remember(|| mutable_state_of(false));
+    let full = remember(|| mutable_state_of(false));
     let volume = remember(|| mutable_state_of(1.0f32));
     let drag = remember(|| mutable_state_of(Drag::None));
+    // The window's brightness while the player is shown (none: the system's).
+    let brightness = remember(|| mutable_state_of(None::<f32>));
     let size = remember(|| mutable_state_of((1.0f32, 1.0f32)));
+    let in_pip = remember_is_in_pip_mode();
+    let activity = LocalActivity.current();
+    // Picture-in-picture's parameters: the video's shape, entered by itself as the user leaves while it plays, a
+    // play/pause action.
+    let (pip_player, pip_activity) = (player.clone(), activity.clone());
+    let pip_title = string_resource(Res::string::play_pause());
+    LaunchedEffect((state.paused, state.video_size, state.rotation), async move {
+        let Some(activity) = pip_activity else { return };
+        // (a weak reference: the activity keeps its actions after the player is gone)
+        let p = Rc::downgrade(&pip_player);
+        let icon = if state.paused { "ic_media_play" } else { "ic_media_pause" };
+        let toggle = RemoteAction(RemoteActionIcon::create_with_resource("android", icon), pip_title.clone(), pip_title.clone(), move || {
+            if let Some(p) = p.upgrade() {
+                p.toggle_pause();
+            }
+        });
+        let (w, h) = state.video_size;
+        let (w, h) = if state.rotation % 180 == 90 { (h, w) } else { (w, h) };
+        let ratio = (w > 0 && h > 0).then(|| Rational(w as i32, h as i32));
+        let params = PictureInPictureParamsBuilder()
+            .set_aspect_ratio(ratio)
+            .set_auto_enter_enabled(!state.paused)
+            .set_seamless_resize_enabled(false)
+            .set_actions(vec![toggle])
+            .build();
+        activity.set_picture_in_picture_params(&params);
+    });
     // Hidden after 3 s while playing.
     LaunchedEffect((controls.get(), state.paused), async {
         if controls.get() && !state.paused {
@@ -80,23 +132,32 @@ pub fn PlayerScreen(source: String, title: String, on_close: Rc<dyn Fn()>) {
         }
     };
     let drags = {
-        let (player, drag, volume, size) = (player.clone(), drag.clone(), volume.clone(), size.clone());
+        let (player, drag, volume, size, brightness) = (player.clone(), drag.clone(), volume.clone(), size.clone(), brightness.clone());
         move |s: PointerInputScope| {
-            let (p2, p3, d1, d2, d3, v1, w2, w3) = (
-                player.clone(), player.clone(), drag.clone(), drag.clone(), drag.clone(), volume.clone(), size.clone(), size.clone(),
+            let (p2, p3, d1, d2, d3, v1, w2, w3, b1) = (
+                player.clone(), player.clone(), drag.clone(), drag.clone(), drag.clone(), volume.clone(), size.clone(), size.clone(), brightness.clone(),
             );
             async move {
-                s.detect_drag_gestures(move |_, delta: Offset| {
+                s.detect_drag_gestures(move |change: &PointerInputChange, delta: Offset| {
                     let d = match d1.get() {
                         Drag::None if delta.x.abs() > delta.y.abs() => Drag::Seek { from_ms: p2.state.get().position_ms, dx: delta.x },
+                        Drag::None if change.position.x < w2.get().0 / 2.0 => {
+                            Drag::Brightness { from: b1.get().unwrap_or(BRIGHTNESS_START), dy: delta.y }
+                        }
                         Drag::None => Drag::Volume { from: v1.get(), dy: delta.y },
                         Drag::Seek { from_ms, dx } => Drag::Seek { from_ms, dx: dx + delta.x },
                         Drag::Volume { from, dy } => Drag::Volume { from, dy: dy + delta.y },
+                        Drag::Brightness { from, dy } => Drag::Brightness { from, dy: dy + delta.y },
                     };
-                    if let Drag::Volume { from, dy } = d {
-                        let level = level_from_drag(from, dy, w2.get().1);
-                        v1.set(level);
-                        p2.set_volume(level);
+                    match d {
+                        Drag::Volume { from, dy } => {
+                            let level = level_from_drag(from, dy, w2.get().1);
+                            v1.set(level);
+                            p2.set_volume(level);
+                        }
+                        // (never quite 0: the screen would go black)
+                        Drag::Brightness { from, dy } => b1.set(Some(level_from_drag(from, dy, w2.get().1).max(0.01))),
+                        _ => {}
                     }
                     d1.set(d);
                 })
@@ -113,16 +174,43 @@ pub fn PlayerScreen(source: String, title: String, on_close: Rc<dyn Fn()>) {
         }
     };
     let resized = size.clone();
+    let mut window = Modifier
+        .fill_max_size()
+        .background(Color::Black)
+        .keep_screen_on()
+        .screen_orientation(ActivityInfo::SCREEN_ORIENTATION_SENSOR)
+        .screen_brightness(brightness.get().unwrap_or(WindowManagerLayoutParams::BRIGHTNESS_OVERRIDE_NONE));
+    if full.get() {
+        window = window.hide_system_bars();
+    }
+    let surface_player = player.clone();
     Box(
-        modifier = Modifier
-            .fill_max_size()
-            .background(Color::Black)
-            .keep_screen_on()
+        modifier = window
             .on_size_changed(move |s: IntSize| resized.set((s.width as f32, s.height as f32)))
             .pointer_input((source.clone(), 0), taps)
             .pointer_input((source.clone(), 1), drags),
         content = move || {
-            // (the picture: KompozR's AndroidExternalSurface under this, Plan 2 Task 5)
+            // The picture: mpv draws on a surface of its own under the controls (they show through its hole).
+            let sp = surface_player.clone();
+            AndroidExternalSurface(
+                modifier = Modifier.fill_max_size().picture_in_picture_source_rect_hint(),
+                on_init = move |scope| {
+                    let sp = sp.clone();
+                    scope.on_surface(move |_, surface, width, height| {
+                        let sp = sp.clone();
+                        async move {
+                            sp.attach_surface(Some(surface.java_surface() as i64), (width, height));
+                            let (a, b) = (sp.clone(), sp.clone());
+                            surface.on_changed(move |_, w, h| a.surface_resized((w, h)));
+                            // (mpv stops drawing into it before this returns: setting vo waits for it)
+                            surface.on_destroyed(move |_| b.attach_surface(None, (0, 0)));
+                        }
+                    });
+                },
+            );
+            if in_pip {
+                return;
+            }
             match drag.get() {
                 Drag::Seek { from_ms, dx } => {
                     let to = (from_ms + seek_from_drag(dx, size.get().0, state.duration_ms)).clamp(0, state.duration_ms.max(0));
@@ -132,13 +220,17 @@ pub fn PlayerScreen(source: String, title: String, on_close: Rc<dyn Fn()>) {
                     let v = (volume.get() * 100.0).round() as i32;
                     CenterLabel(string_resource_formatted(Res::string::volume(), &[&v]));
                 }
+                Drag::Brightness { .. } => {
+                    let v = (brightness.get().unwrap_or(BRIGHTNESS_START) * 100.0).round() as i32;
+                    CenterLabel(string_resource_formatted(Res::string::brightness(), &[&v]));
+                }
                 Drag::None => {}
             }
             if let Some(e) = state.error.clone() {
                 CenterLabel(string_resource_formatted(Res::string::video_error(), &[&e]));
             }
             if controls.get() {
-                Controls(player.clone(), state.clone(), title.clone(), on_close.clone(), looping.clone(), tracks_open.clone());
+                Controls(player.clone(), state.clone(), title.clone(), on_close.clone(), looping.clone(), tracks_open.clone(), full.clone());
             }
             if tracks_open.get() {
                 let t = tracks_open.clone();
@@ -172,6 +264,7 @@ fn Controls(
     on_close: Rc<dyn Fn()>,
     looping: MutableState<bool>,
     tracks_open: MutableState<bool>,
+    full: MutableState<bool>,
 ) {
     // The slider's position while the finger is on it (seeks when let go).
     let scrub = remember(|| mutable_state_of(None::<f32>));
@@ -275,6 +368,31 @@ fn Controls(
                                 on_click = move || t.set(true),
                                 content = || VectorIcon(Icons::Filled::Subtitles(), Some(string_resource(Res::string::tracks())), tint = Color::White),
                             );
+                            let f = full.clone();
+                            IconButton(
+                                on_click = move || f.set(!f.get()),
+                                content = || {
+                                    VectorIcon(
+                                        if full.get() { Icons::Filled::FullscreenExit() } else { Icons::Filled::Fullscreen() },
+                                        Some(string_resource(if full.get() { Res::string::exit_full_screen() } else { Res::string::full_screen() })),
+                                        tint = Color::White,
+                                    )
+                                },
+                            );
+                            if let Some(activity) = LocalActivity.current() {
+                                IconButton(
+                                    on_click = move || {
+                                        activity.enter_picture_in_picture_mode(&PictureInPictureParamsBuilder().build());
+                                    },
+                                    content = || {
+                                        VectorIcon(
+                                            Icons::Filled::PictureInPicture(),
+                                            Some(string_resource(Res::string::picture_in_picture())),
+                                            tint = Color::White,
+                                        )
+                                    },
+                                );
+                            }
                         },
                     );
                 },

@@ -68,6 +68,11 @@
     <string name="add_subtitle_file">Add a subtitle file</string>
     <string name="track_n">Track %1$d</string>
     <string name="volume">Volume %1$d%%</string>
+    <string name="brightness">Brightness %1$d%%</string>
+    <string name="picture_in_picture">Picture in picture</string>
+    <string name="full_screen">Full screen</string>
+    <string name="exit_full_screen">Exit full screen</string>
+    <string name="play_pause">Play or pause</string>
     <string name="video_error">This video can\'t be played: %1$s</string>
     <string name="edit">Edit</string>
     <string name="tab_crop">Crop</string>

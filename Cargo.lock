@@ -1076,6 +1076,7 @@ name = "kompoz-lifecycle"
 version = "0.1.0"
 dependencies = [
  "kompoz-coroutines",
+ "kompoz-graphics",
  "kompoz-runtime",
 ]
 

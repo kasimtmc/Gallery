@@ -68,9 +68,9 @@ pub fn Viewer(
     let shown_now = current.clone();
     LaunchedEffect(current.as_ref().map(|i| i.id), async {
         let shown: Vec<crate::platform::Shown> = shown_now.iter().cloned().map(crate::platform::Shown::Media).collect();
-        crate::platform::bridge().set_shown(&shown);
+        crate::platform::set_shown(&shown);
     });
-    DisposableEffect((), || on_dispose(|| crate::platform::bridge().set_shown(&[])));
+    DisposableEffect((), || on_dispose(|| crate::platform::set_shown(&[])));
     Box(
         modifier = Modifier.fill_max_size().background(Color::Black),
         content = move || {
@@ -91,7 +91,8 @@ pub fn Viewer(
                         Rc::new(move || bars.set(!bars.get())) as Rc<dyn Fn()>
                     };
                     match items[x].kind {
-                        MediaKind::Image => PhotoPage(items[x].clone(), toggle),
+                        // (keyed by its change time: a photo overwritten by the editor loads again)
+                        MediaKind::Image => key(&(items[x].id, items[x].modified_ms), || PhotoPage(items[x].clone(), toggle)),
                         MediaKind::Video => VideoPage(items[x].clone(), toggle, on_play.clone()),
                     }
                 },

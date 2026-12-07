@@ -67,6 +67,11 @@
     <string name="add_subtitle_file">Altyazı dosyası ekle</string>
     <string name="track_n">Parça %1$d</string>
     <string name="volume">Ses %%%1$d</string>
+    <string name="brightness">Parlaklık %%%1$d</string>
+    <string name="picture_in_picture">Resim içinde resim</string>
+    <string name="full_screen">Tam ekran</string>
+    <string name="exit_full_screen">Tam ekrandan çık</string>
+    <string name="play_pause">Oynat ya da duraklat</string>
     <string name="video_error">Bu video oynatılamıyor: %1$s</string>
     <string name="edit">Düzenle</string>
     <string name="tab_crop">Kırp</string>

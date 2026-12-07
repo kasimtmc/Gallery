@@ -52,7 +52,7 @@ pub fn FilteredGrid(library: Library, filter: Filter, columns: MutableState<u32>
             .cloned()
             .map(crate::platform::Shown::Media)
             .collect();
-        crate::platform::bridge().set_shown(&shown);
+        crate::platform::set_shown(&shown);
     });
     BackHandler(enabled = selection.get().is_active(), on_back = || selection.set(Selection::default()));
     if order.is_empty() {

@@ -61,29 +61,11 @@ pub fn Root() {
     });
     BackHandler(enabled = opened_file.get().is_some(), on_back = || opened_file.set(None));
     let lib = library.get();
-    if let Some(item) = editing.get() {
-        let close = editing.clone();
-        // (the editor and the player are always dark, whatever the system's theme)
-        MaterialTheme(color_scheme = dark_color_scheme(), content = move || Editor(item.clone(), Rc::new({
-            let close = close.clone();
-            move || close.set(None)
-        })));
-        return;
-    }
-    if let Some((source, title)) = playing.get() {
-        let close = playing.clone();
-        MaterialTheme(color_scheme = dark_color_scheme(), content = move || PlayerScreen(source.clone(), title.clone(), Rc::new({
-            let close = close.clone();
-            move || close.set(None)
-        })));
-        return;
-    }
+    // The player and the editor open over the rest, which stays as it was (the grid's place, the viewer's page).
     if let Some(path) = opened_file.get() {
         let close = opened_file.clone();
         SingleViewer(path, Rc::new(move || close.set(None)));
-        return;
-    }
-    if lib.loaded && lib.permission == Permission::None {
+    } else if lib.loaded && lib.permission == Permission::None {
         PermissionScreen();
     } else {
         Column(
@@ -143,6 +125,39 @@ pub fn Root() {
             );
         }
     }
+    if let Some((source, title)) = playing.get() {
+        let close = playing.clone();
+        Over(Rc::new(move || {
+            let close = close.clone();
+            // (the editor and the player are always dark, whatever the system's theme)
+            MaterialTheme(color_scheme = dark_color_scheme(), content = || PlayerScreen(source.clone(), title.clone(), Rc::new({
+                let close = close.clone();
+                move || close.set(None)
+            })));
+        }));
+    }
+    if let Some(item) = editing.get() {
+        let close = editing.clone();
+        Over(Rc::new(move || {
+            let close = close.clone();
+            MaterialTheme(color_scheme = dark_color_scheme(), content = || Editor(item.clone(), Rc::new({
+                let close = close.clone();
+                move || close.set(None)
+            })));
+        }));
+    }
+}
+
+/// A screen over the others: it fills the window and takes every touch (nothing under it scrolls or opens).
+#[kompozable]
+fn Over(content: Rc<dyn Fn()>) {
+    Box(
+        modifier = Modifier
+            .fill_max_size()
+            .background(Color::Black)
+            .pointer_input((), |s: kompoz::ui::input::PointerInputScope| async move { s.detect_tap_gestures().await }),
+        content = move || content(),
+    );
 }
 
 #[kompozable]

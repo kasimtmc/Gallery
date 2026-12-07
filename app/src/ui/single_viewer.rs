@@ -12,8 +12,8 @@ pub fn SingleViewer(path: PathBuf, on_close: Rc<dyn Fn()>) {
     let zoom = remember_zoomable_state(zoom_spec = ZoomSpec(max_zoom_factor = 8.0));
     let shown_path = path.clone();
     DisposableEffect(path.clone(), || {
-        crate::platform::bridge().set_shown(&[crate::platform::Shown::File { path: shown_path.clone(), mime: "image/*".into() }]);
-        on_dispose(|| crate::platform::bridge().set_shown(&[]))
+        crate::platform::set_shown(&[crate::platform::Shown::File { path: shown_path.clone(), mime: "image/*".into() }]);
+        on_dispose(|| crate::platform::set_shown(&[]))
     });
     let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     Box(

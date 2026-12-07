@@ -65,6 +65,11 @@ impl Player {
         let _ = self.mpv.command(&["loadfile", source]);
     }
 
+    /// Stops playing and unloads the file (the screen closing: nothing plays on, whoever still holds the player).
+    pub fn stop(&self) {
+        let _ = self.mpv.command(&["stop"]);
+    }
+
     pub fn toggle_pause(&self) {
         let s = self.state.get();
         if s.ended {

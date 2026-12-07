@@ -90,6 +90,22 @@ pub enum Shown {
     File { path: PathBuf, mime: String },
 }
 
+thread_local! {
+    /// What was last told to AirLink as shown (a screen over another puts it back as it closes).
+    static SHOWN: RefCell<Vec<Shown>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Tells AirLink what Gallery shows now (and keeps it: [`shown_now`]).
+pub fn set_shown(shown: &[Shown]) {
+    SHOWN.with(|s| *s.borrow_mut() = shown.to_vec());
+    bridge().set_shown(shown);
+}
+
+/// What was last told to AirLink as shown.
+pub fn shown_now() -> Vec<Shown> {
+    SHOWN.with(|s| s.borrow().clone())
+}
+
 /// The rows the Kotlin side's `setShown` takes.
 pub fn shown_rows(shown: &[Shown]) -> String {
     let clean = gallery_index::clean_field;
