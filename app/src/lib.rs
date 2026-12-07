@@ -5,6 +5,7 @@
 
 pub mod downloads;
 pub mod gfonts;
+pub mod collage;
 pub mod layers;
 pub mod perf;
 pub mod pins;

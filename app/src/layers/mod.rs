@@ -70,3 +70,11 @@ pub fn bitmap(path: &str, max: u32) -> Option<ImageBitmap> {
     }
     None
 }
+
+/// Lets go of the pictures read at `max` (read for a save, not needed after it).
+pub fn forget(max: u32) {
+    BITMAPS.with(|m| m.borrow_mut().retain(|k, _| k.1 != max));
+    let l = loads();
+    l.ready.lock().unwrap().retain(|k, _| k.1 != max);
+    l.asked.lock().unwrap().retain(|k| k.1 != max);
+}

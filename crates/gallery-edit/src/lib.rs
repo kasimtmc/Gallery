@@ -7,6 +7,7 @@ mod crop;
 mod export;
 mod geometry;
 mod history;
+pub mod collage;
 pub mod layers;
 mod stack;
 pub mod video;

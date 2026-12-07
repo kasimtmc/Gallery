@@ -282,4 +282,19 @@
     <string name="sg_symbols">Semboller</string>
     <string name="sg_flags">Bayraklar</string>
     <string name="sg_other">Diğer</string>
+    <string name="collage">Kolaj</string>
+    <string name="collage_layout">Düzen</string>
+    <string name="collage_free">Serbest</string>
+    <string name="collage_ratio">Oran</string>
+    <string name="collage_border">Kenarlık</string>
+    <string name="collage_background">Arka plan</string>
+    <string name="collage_margin">Dış boşluk</string>
+    <string name="collage_spacing">Ara boşluk</string>
+    <string name="collage_corners">Köşeler</string>
+    <string name="collage_swap">Yer değiştir</string>
+    <string name="collage_replace">Fotoğrafı değiştir</string>
+    <string name="collage_swap_hint">Yer değiştireceği hücreye dokun</string>
+    <string name="collage_blurred">Bulanık fotoğraf</string>
+    <string name="collage_pick">Bir fotoğraf seç</string>
+    <string name="collage_free_hint">Öne almak için fotoğrafa dokun; sürükle, büyüt, döndür</string>
 </resources>

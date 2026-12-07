@@ -283,4 +283,19 @@
     <string name="sg_symbols">Symbols</string>
     <string name="sg_flags">Flags</string>
     <string name="sg_other">Other</string>
+    <string name="collage">Collage</string>
+    <string name="collage_layout">Layout</string>
+    <string name="collage_free">Free</string>
+    <string name="collage_ratio">Ratio</string>
+    <string name="collage_border">Border</string>
+    <string name="collage_background">Background</string>
+    <string name="collage_margin">Margin</string>
+    <string name="collage_spacing">Spacing</string>
+    <string name="collage_corners">Corners</string>
+    <string name="collage_swap">Swap</string>
+    <string name="collage_replace">Replace photo</string>
+    <string name="collage_swap_hint">Tap the cell to swap with</string>
+    <string name="collage_blurred">A photo, blurred</string>
+    <string name="collage_pick">Choose a photo</string>
+    <string name="collage_free_hint">Tap a photo to bring it to the front; drag, pinch and turn it</string>
 </resources>

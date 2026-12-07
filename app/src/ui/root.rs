@@ -92,6 +92,7 @@ pub fn Root() {
         // screen would be under it, and back would close it first)
         platform::set_on_open(move |request| {
             editing.set(None);
+            crate::ui::collage::close();
             match request {
                 OpenRequest::Media(id) => {
                     playing.set(None);
@@ -192,6 +193,7 @@ pub fn Root() {
             }))));
         }));
     }
+    let all_items = library.get().items.clone();
     if let Some(item) = editing.get() {
         let close = editing.clone();
         Over(Rc::new(move || {
@@ -207,6 +209,16 @@ pub fn Root() {
             } else {
                 MaterialTheme(color_scheme = dark_color_scheme(), content = || Editor(item.clone(), items.clone(), on_close.clone()));
             }
+        }));
+    }
+    if let Some(chosen) = crate::ui::collage::opened() {
+        let lib = all_items.clone();
+        Over(Rc::new(move || {
+            let (chosen, lib) = (chosen.clone(), lib.clone());
+            MaterialTheme(
+                color_scheme = dark_color_scheme(),
+                content = move || crate::ui::collage::CollageScreen(chosen.clone(), lib.clone(), Rc::new(crate::ui::collage::close)),
+            );
         }));
     }
     // the AI models' screen, over everything (the editor's AI tab and search open it)

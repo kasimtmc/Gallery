@@ -75,6 +75,13 @@ pub fn SelectionBar(
                         let all_favorite = items.iter().all(|i| i.favorite);
                         let (d2, d3) = (d.clone(), d.clone());
                         Action(Icons::Filled::Share(), string_resource(Res::string::share()), Rc::new(move || bridge().share(&a)));
+                        if crate::ui::collage::can_make(&items) {
+                            let (it, d) = (items.clone(), d.clone());
+                            Action(Icons::Filled::AutoAwesomeMosaic(), string_resource(Res::string::collage()), Rc::new(move || {
+                                crate::ui::collage::open(it.as_ref().clone());
+                                d();
+                            }));
+                        }
                         if crate::ui::send::can_send(&airlink) {
                             let (it, st, p) = (items.clone(), airlink.clone(), picking.clone());
                             Action(Icons::AutoMirrored::Filled::Send(), string_resource(Res::string::send_to_computer()), Rc::new(move || {
