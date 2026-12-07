@@ -473,7 +473,10 @@ object GalleryBridge {
         var ok = false
         exportProgress = 0f
         handler.post {
+            // (always HEVC: a phone's Dolby Vision video can't be written back as such by Media3's muxer; its HDR10/HLG
+            // base stays when the colours aren't changed)
             val transformer = androidx.media3.transformer.Transformer.Builder(activity)
+                .setVideoMimeType(androidx.media3.common.MimeTypes.VIDEO_H265)
                 .setLooper(thread.looper)
                 .addListener(object : androidx.media3.transformer.Transformer.Listener {
                     override fun onCompleted(c: androidx.media3.transformer.Composition, r: androidx.media3.transformer.ExportResult) {
