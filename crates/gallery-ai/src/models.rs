@@ -16,7 +16,7 @@ pub enum Model {
     SamEncoder,
     /// Tap to select: the points' decoder.
     SamDecoder,
-    /// Object removal (LaMa, Carve/LaMa-ONNX lama_fp32; Apache-2.0).
+    /// Object removal (big-lama, smile-forge/big-lama-onnx; Apache-2.0): any size, multiples of 8.
     Lama,
 }
 
@@ -28,7 +28,7 @@ impl Model {
             Model::BiRefNetLite => "birefnet_lite_512_fp32.onnx",
             Model::SamEncoder => "mobile_sam_encoder.onnx",
             Model::SamDecoder => "mobile_sam_decoder.onnx",
-            Model::Lama => "lama_fp32.onnx",
+            Model::Lama => "big_lama.onnx",
         }
     }
 
@@ -37,7 +37,7 @@ impl Model {
             Model::BiRefNetLite => 191_877_254,
             Model::SamEncoder => 28_157_093,
             Model::SamDecoder => 16_501_323,
-            Model::Lama => 208_044_816,
+            Model::Lama => 208_851_664,
         }
     }
 
@@ -46,7 +46,7 @@ impl Model {
             Model::BiRefNetLite => "1cb0fb360dadd15af77c639085d77a9df67db0c64315560c3de005f676345ac2",
             Model::SamEncoder => "580f5fb648ea1062c0aabc26217aed56921985f03f0cbbd852bba81d760cc749",
             Model::SamDecoder => "93915fc7c993ab9d59ab8c9ccd3bce37f7509c81ab4150a74abd4d2abbd8570d",
-            Model::Lama => "1faef5301d78db7dda502fe59966957ec4b79dd64e16f03ed96913c7a4eb68d6",
+            Model::Lama => "ef85edd865769c03c753b5faa066be713a46a9c80c8f77954c67c0bb3a4ba2ff",
         }
     }
 }

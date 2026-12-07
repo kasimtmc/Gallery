@@ -18,3 +18,10 @@
 Background removal after the switch to BiRefNet lite 512 (fp32): 2.6 s next runs, peak 1.96 GB (the 1024 export:
 10.4 s, peak 7.3 GB — MIUI killed Gallery past 6 GB). Peaks (4000×3000): tap to select 0.38 GB, object removal 1.0 GB.
 ONNX Runtime's CPU arena and memory pattern are off: memory goes back after each run.
+
+Object removal on big-lama (any size): the region scaled so the hole is ~200 px long in the model (its longer side
+384–1024), the lost fine detail put back from around the hole. A toy car covering 40 % of a 1080×1922 picture:
+1.0 s on the desktop (at 1024 it was 3.5 s and a grey haze); a small object 1.7 s; never run bigger than the region
+(a small hole scaled up came out blotchy). On a plain ground the fill's tone is evened out with the ground's (a few
+blurs at the model's size: no measurable cost). Worst case (a region at 1024):
+7.6 s, peak 2.3 GB.
