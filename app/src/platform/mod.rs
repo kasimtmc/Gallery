@@ -58,6 +58,21 @@ pub trait Bridge: Send + Sync {
     fn set_shown(&self, shown: &[Shown]);
     /// Opens the item in another app (a video in the system's player until Gallery has its own).
     fn open_external(&self, item: &MediaItem);
+    /// A video's edited copy (from `start_ms` to `end_ms`, turned `rotation` degrees more, without sound if `mute`),
+    /// put next to it under `name`, without re-encoding: its id, or none (a format that can't be written, a
+    /// failure). Blocks: call it on a worker.
+    fn edit_video(&self, _item: &MediaItem, _start_ms: i64, _end_ms: i64, _rotation: i32, _mute: bool, _name: &str) -> Option<i64> {
+        None
+    }
+    /// A video's edit (gallery-edit's VideoEdit as JSON) exported re-encoded, next to its source under `name`: its
+    /// id, or none. Blocks: call it on a worker.
+    fn export_video(&self, _spec: &str, _name: &str) -> Option<i64> {
+        None
+    }
+    /// How far the running export is, 0..1.
+    fn export_progress(&self) -> f32 {
+        0.0
+    }
     /// Whether photos' places (their GPS) can be read.
     fn has_location(&self) -> bool {
         true

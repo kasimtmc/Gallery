@@ -1,0 +1,646 @@
+//! The video editor (Plan 7): the video over a timeline of its frames that scrolls under a fixed playhead, its
+//! parts (split, deleted, trimmed by their yellow handles, each with its speed and volume), turn and mute; undo and
+//! redo. "Save" writes a copy next to the video: without re-encoding when only cut, turned and muted (the platform's
+//! `edit_video`), else re-encoded by Media3 Transformer (`export_video`). The original is untouched.
+//!
+//! The preview is the player's mpv, playing the source's parts one after another at their speed and volume.
+
+use crate::Res;
+use crate::platform::bridge;
+use crate::player::Player;
+use crate::ui::editor::tiles::{ACCENT, TileRow, ToolTile};
+use crate::ui::labels::duration_text;
+use crate::ui::player::VideoSurface;
+use gallery_edit::video::{SPEEDS, Segment, VideoEdit};
+use gallery_index::MediaItem;
+use kompoz::prelude::*;
+use kompoz::ui::input::PointerInputScope;
+use std::path::PathBuf;
+use std::rc::Rc;
+
+/// Frames of the source made for the timeline.
+const FRAMES: usize = 12;
+/// The timeline's scale: dp per second.
+const DP_PER_SECOND: f32 = 60.0;
+/// A frame tile's width on the timeline (dp).
+const TILE_DP: f32 = 48.0;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Saving {
+    No,
+    Busy,
+    Failed,
+}
+
+/// The tool bar: the main tools, or the editor's (and its speed or volume row).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Bar {
+    Main,
+    Edit,
+    Speed,
+    Volume,
+}
+
+/// The edits made, for undo and redo.
+#[derive(Clone, Debug, PartialEq)]
+struct Edits {
+    list: Vec<VideoEdit>,
+    at: usize,
+}
+
+impl Edits {
+    fn current(&self) -> &VideoEdit {
+        &self.list[self.at]
+    }
+    fn push(&mut self, e: VideoEdit) {
+        self.list.truncate(self.at + 1);
+        self.list.push(e);
+        self.at = self.list.len() - 1;
+    }
+}
+
+/// MediaMuxer writes MP4 (and 3GP): those can be cut without re-encoding.
+fn lossless_format(item: &MediaItem) -> bool {
+    matches!(item.mime.as_str(), "video/mp4" | "video/3gpp" | "video/quicktime")
+}
+
+#[kompozable]
+pub fn VideoEditor(item: MediaItem, on_close: Rc<dyn Fn()>) {
+    let player: Option<Rc<Player>> = remember_keyed(item.id, || match Player::new() {
+        Ok(p) => {
+            p.open(&item.path);
+            Some(Rc::new(p))
+        }
+        Err(e) => {
+            crate::platform::log(&format!("video editor: {e}"));
+            None
+        }
+    });
+    let stop = player.clone();
+    DisposableEffect(item.id, move || {
+        let p = stop.clone();
+        on_dispose(move || {
+            if let Some(p) = &p {
+                p.stop();
+            }
+        })
+    });
+    let close = on_close.clone();
+    BackHandler(on_back = move || close());
+    let state = player.as_ref().map(|p| p.state.get()).unwrap_or_default();
+    let source_length = (if state.duration_ms > 0 { state.duration_ms } else { item.duration_ms as i64 }).max(1) as f32;
+    let edits = remember_keyed(item.id, || mutable_state_of(None::<Edits>));
+    // (made once the length is known)
+    let known = state.duration_ms > 0 || item.duration_ms > 0;
+    let e0 = edits.clone();
+    SideEffect(move || {
+        if known && e0.get().is_none() {
+            e0.set(Some(Edits { list: vec![VideoEdit::new(source_length)], at: 0 }));
+        }
+    });
+    let history = edits.get().unwrap_or(Edits { list: vec![VideoEdit::new(source_length)], at: 0 });
+    let edit = history.current().clone();
+    let total = edit.length();
+    let playhead = remember(|| mutable_state_of(0.0f32));
+    let scrubbing = remember(|| mutable_state_of(false));
+    let selected = remember(|| mutable_state_of(None::<usize>));
+    let bar = remember(|| mutable_state_of(Bar::Main));
+    let saving = remember(|| mutable_state_of(Saving::No));
+    let progress = remember(|| mutable_state_of(0.0f32));
+    // the preview follows the edit: the part under the playhead, its speed and volume; past its end, the next
+    let (p, e, ph, sc) = (player.clone(), edit.clone(), playhead.clone(), scrubbing.clone());
+    let position = state.position_ms as f32;
+    let paused = state.paused;
+    SideEffect(move || {
+        let Some(p) = &p else { return };
+        if sc.get() {
+            return;
+        }
+        let (i, _) = e.locate(ph.get());
+        let seg = e.segments[i];
+        if position >= seg.source_out - 30.0 {
+            if i + 1 < e.segments.len() {
+                let next = e.segments[i + 1];
+                p.seek_to(next.source_in as i64);
+                ph.set(e.starts()[i + 1]);
+            } else if !paused {
+                // the end: back to the start, paused
+                p.toggle_pause();
+                p.seek_to(e.segments[0].source_in as i64);
+                ph.set(0.0);
+            }
+        } else if position >= seg.source_in - 30.0 && !paused {
+            ph.set(e.edit_time(i, position));
+        }
+        p.set_speed(seg.speed);
+        p.set_volume(if e.mute { 0.0 } else { (seg.volume / 1.3).min(1.0) });
+        p.set_rotation(e.quarter_turns * 90);
+    });
+    // the source's frames for the timeline, made in the background
+    let frames = remember_keyed(item.id, || mutable_state_of(vec![None::<PathBuf>; FRAMES]));
+    let (path, id, f) = (item.path.clone(), item.id, frames.clone());
+    LaunchedEffect((item.id, state.duration_ms > 0), async move {
+        for k in 0..FRAMES {
+            let (path, at) = (path.clone(), format!("{:.3}", source_length / 1000.0 * (k as f32 + 0.5) / FRAMES as f32));
+            let out = bridge().cache_dir().join(format!("strip-{id}-{k}.jpg"));
+            let made = with_context_background(Dispatchers::IO, {
+                let out = out.clone();
+                move || async move { out.exists() || crate::player::video_frame(&path, &at, 160, &out) }
+            })
+            .await;
+            if made {
+                let mut v = f.get();
+                v[k] = Some(out);
+                f.set(v);
+            }
+        }
+    });
+    // saving: the export's progress while it runs
+    let (pr, sv) = (progress.clone(), saving.clone());
+    LaunchedEffect(saving.get(), async move {
+        while sv.get() == Saving::Busy {
+            let v = with_context_background(Dispatchers::IO, || async { bridge().export_progress() }).await;
+            pr.set(v);
+            delay(300).await;
+        }
+    });
+    let scope = remember_coroutine_scope();
+    let save: Rc<dyn Fn()> = {
+        let (item, saving, close, edits, scope) = (item.clone(), saving.clone(), on_close.clone(), edits.clone(), scope.clone());
+        Rc::new(move || {
+            let Some(h) = edits.get() else { return };
+            let e = h.current().clone();
+            saving.set(Saving::Busy);
+            let (item, saving, close) = (item.clone(), saving.clone(), close.clone());
+            let stem = item.path.rsplit('/').next().unwrap_or("video").rsplit_once('.').map_or("video".to_string(), |(s, _)| s.to_string());
+            let name = format!("{stem}_{}.mp4", chrono::Local::now().format("%Y%m%d_%H%M%S"));
+            scope.launch(async move {
+                let it = item.clone();
+                let done = with_context_background(Dispatchers::IO, move || async move {
+                    if e.is_lossless() && lossless_format(&it) {
+                        let s = e.segments[0];
+                        bridge().edit_video(&it, s.source_in as i64, s.source_out as i64, e.quarter_turns * 90, e.mute, &name)
+                    } else {
+                        bridge().export_video(&e.to_json(it.id), &name)
+                    }
+                })
+                .await;
+                if done.is_some() { close() } else { saving.set(Saving::Failed) }
+            });
+        })
+    };
+    let change: Rc<dyn Fn(VideoEdit)> = {
+        let edits = edits.clone();
+        Rc::new(move |e: VideoEdit| {
+            if let Some(mut h) = edits.get()
+                && *h.current() != e
+            {
+                h.push(e);
+                edits.set(Some(h));
+            }
+        })
+    };
+    let busy = saving.get() == Saving::Busy;
+    MaterialTheme(
+        color_scheme = dark_color_scheme(),
+        content = move || {
+            Column(
+                modifier = Modifier.fill_max_size().background(Color::Black),
+                content = move || {
+                    // top: close … save
+                    let (close, save) = (on_close.clone(), save.clone());
+                    Row(
+                        modifier = Modifier.fill_max_width().window_insets_padding(WindowInsets::status_bars()).padding_hv(8.dp(), 8.dp()),
+                        vertical_alignment = Alignment::CenterVertically,
+                        content = move || {
+                            let close = close.clone();
+                            IconButton(
+                                on_click = move || close(),
+                                content = || VectorIcon(Icons::Filled::Close(), Some(string_resource(Res::string::back())), tint = Color::White),
+                            );
+                            Spacer(modifier = Modifier.weight(1.0));
+                            let save = save.clone();
+                            TextButton(
+                                on_click = move || save(),
+                                enabled = !busy,
+                                content = move || Text(string_resource(Res::string::save()), color = Color::White, style = MaterialTheme::typography().title_medium),
+                            );
+                        },
+                    );
+                    // the picture
+                    let p = player.clone();
+                    let pr = progress.get();
+                    Box(
+                        modifier = Modifier.fill_max_width().weight(1.0),
+                        content_alignment = Alignment::Center,
+                        content = move || {
+                            let Some(p) = p.clone() else {
+                                Text(string_resource_formatted(Res::string::video_error(), &[&"libmpv"]), color = Color::White);
+                                return;
+                            };
+                            VideoSurface(p.clone(), Modifier.fill_max_size().padding_hv(24.dp(), 8.dp()));
+                            if busy {
+                                Column(
+                                    horizontal_alignment = Alignment::CenterHorizontally,
+                                    content = move || {
+                                        CircularProgressIndicator(progress = move || pr);
+                                        Text(format!("{:.0} %", pr * 100.0), color = Color::White, modifier = Modifier.padding(8.dp()));
+                                    },
+                                );
+                            }
+                        },
+                    );
+                    if saving.get() == Saving::Failed {
+                        Text(string_resource(Res::string::save_failed()), color = MaterialTheme::color_scheme().error, modifier = Modifier.padding_hv(16.dp(), 4.dp()));
+                    }
+                    // play, the times, undo / redo
+                    let (p, ph, can_undo, can_redo, ed1, ed2) =
+                        (player.clone(), playhead.get(), history.at > 0, history.at + 1 < history.list.len(), edits.clone(), edits.clone());
+                    Row(
+                        modifier = Modifier.fill_max_width().padding_hv(12.dp(), 4.dp()),
+                        vertical_alignment = Alignment::CenterVertically,
+                        content = move || {
+                            let p = p.clone();
+                            IconButton(
+                                on_click = move || {
+                                    if let Some(p) = &p {
+                                        p.toggle_pause();
+                                    }
+                                },
+                                content = move || {
+                                    VectorIcon(
+                                        if paused { Icons::Filled::PlayArrow() } else { Icons::Filled::Pause() },
+                                        Some(string_resource(if paused { Res::string::play() } else { Res::string::pause() })),
+                                        tint = Color::White,
+                                        modifier = Modifier.size(32.dp()),
+                                    )
+                                },
+                            );
+                            Text(
+                                format!("{}  |  {}", duration_text(ph as u64), duration_text(total as u64)),
+                                color = Color::White,
+                                text_align = TextAlign::Center,
+                                modifier = Modifier.weight(1.0),
+                            );
+                            let (e1, e2) = (ed1.clone(), ed2.clone());
+                            IconButton(
+                                on_click = move || {
+                                    if let Some(mut h) = e1.get()
+                                        && h.at > 0
+                                    {
+                                        h.at -= 1;
+                                        e1.set(Some(h));
+                                    }
+                                },
+                                enabled = can_undo,
+                                content = || VectorIcon(Icons::AutoMirrored::Filled::Undo(), Some(string_resource(Res::string::undo())), tint = Color::White),
+                            );
+                            IconButton(
+                                on_click = move || {
+                                    if let Some(mut h) = e2.get()
+                                        && h.at + 1 < h.list.len()
+                                    {
+                                        h.at += 1;
+                                        e2.set(Some(h));
+                                    }
+                                },
+                                enabled = can_redo,
+                                content = || VectorIcon(Icons::AutoMirrored::Filled::Redo(), Some(string_resource(Res::string::redo())), tint = Color::White),
+                            );
+                        },
+                    );
+                    Timeline(edit.clone(), frames.get(), playhead.clone(), scrubbing.clone(), selected.clone(), player.clone(), change.clone());
+                    Tools(edit.clone(), bar.clone(), selected.clone(), playhead.clone(), change.clone());
+                },
+            );
+        },
+    );
+}
+
+/// The timeline: the parts' frames side by side, scrolling under the playhead in the middle; a tap selects a part
+/// (yellow, with handles at its ends that trim it).
+#[kompozable]
+fn Timeline(
+    edit: VideoEdit,
+    frames: Vec<Option<PathBuf>>,
+    playhead: MutableState<f32>,
+    scrubbing: MutableState<bool>,
+    selected: MutableState<Option<usize>>,
+    player: Option<Rc<Player>>,
+    change: Rc<dyn Fn(VideoEdit)>,
+) {
+    let density = LocalDensity.current();
+    let px_per_ms = density.to_px(DP_PER_SECOND.dp()) / 1000.0;
+    let handle_px = density.to_px(16.dp());
+    let width = remember(|| mutable_state_of(1.0f32));
+    let starts = edit.starts();
+    let total = edit.length();
+    let source_len = edit.source_length;
+    // scrolling: the playhead moves, the preview shows its frame
+    let scroll = {
+        let (ph, sc, e, p) = (playhead.clone(), scrubbing.clone(), edit.clone(), player.clone());
+        move |s: PointerInputScope| {
+            let (ph1, sc1, sc2, sc3, e1, p1, p2) = (ph.clone(), sc.clone(), sc.clone(), sc.clone(), e.clone(), p.clone(), p.clone());
+            async move {
+                s.detect_horizontal_drag_gestures(move |_, dx: f32| {
+                    let t = (ph1.get() - dx / px_per_ms).clamp(0.0, e1.length());
+                    ph1.set(t);
+                    if let Some(p) = &p1 {
+                        let (_, source) = e1.locate(t);
+                        p.seek_to(source as i64);
+                    }
+                })
+                .on_drag_start(move |_| {
+                    sc1.set(true);
+                    if let Some(p) = &p2
+                        && !p.state.get().paused
+                    {
+                        p.toggle_pause();
+                    }
+                })
+                .on_drag_end(move || sc2.set(false))
+                .on_drag_cancel(move || sc3.set(false))
+                .await
+            }
+        }
+    };
+    let w = width.clone();
+    let offset = width.get() / 2.0 - playhead.get() * px_per_ms;
+    Box(
+        modifier = Modifier
+            .fill_max_width()
+            .height(84.dp())
+            .clip_to_bounds()
+            .on_size_changed(move |s: IntSize| w.set(s.width as f32))
+            .pointer_input(("timeline", total.to_bits()), scroll),
+        content = move || {
+            // the parts, moved so the playhead is in the middle
+            let (parts, frames, sel) = (edit.segments.clone(), frames.clone(), selected.clone());
+            Row(
+                modifier = Modifier.align(Alignment::CenterStart).wrap_content_width(align = Alignment::Start, unbounded = true).graphics_layer(translation_x = offset),
+                vertical_alignment = Alignment::CenterVertically,
+                content = move || {
+                    for (i, seg) in parts.iter().copied().enumerate() {
+                        Part(i, seg, source_len, frames.clone(), sel.clone());
+                    }
+                },
+            );
+            // the selected part's trim handles, at its ends
+            if let Some(i) = selected.get()
+                && i < edit.segments.len()
+            {
+                let seg = edit.segments[i];
+                let x0 = offset + starts[i] * px_per_ms;
+                let x1 = x0 + seg.length() * px_per_ms;
+                for (end, x) in [(false, x0 - handle_px), (true, x1)] {
+                    let (e, c, p) = (edit.clone(), change.clone(), player.clone());
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment::CenterStart)
+                            .graphics_layer(translation_x = x)
+                            .width(16.dp())
+                            .height(60.dp())
+                            .clip(RoundedCornerShape(4.dp()))
+                            .background(ACCENT)
+                            .pointer_input(("handle", i, end, seg.source_in.to_bits(), seg.source_out.to_bits()), move |s: PointerInputScope| {
+                                let (e, c, p) = (e.clone(), c.clone(), p.clone());
+                                let moved = Rc::new(std::cell::RefCell::new(None::<VideoEdit>));
+                                let (m1, m2) = (moved.clone(), moved.clone());
+                                async move {
+                                    s.detect_horizontal_drag_gestures(move |_, dx: f32| {
+                                        let mut next = m1.borrow_mut().take().unwrap_or_else(|| e.clone());
+                                        let s = next.segments[i];
+                                        let d = dx / px_per_ms * s.speed;
+                                        if end {
+                                            next.set_out(i, s.source_out + d)
+                                        } else {
+                                            next.set_in(i, s.source_in + d)
+                                        }
+                                        if let Some(p) = &p {
+                                            let s = next.segments[i];
+                                            p.seek_to(if end { s.source_out } else { s.source_in } as i64);
+                                        }
+                                        *m1.borrow_mut() = Some(next);
+                                    })
+                                    .on_drag_end(move || {
+                                        if let Some(n) = m2.borrow_mut().take() {
+                                            c(n);
+                                        }
+                                    })
+                                    .await
+                                }
+                            }),
+                        content = || {},
+                    );
+                }
+            }
+            // the playhead
+            Box(modifier = Modifier.align(Alignment::Center).width(2.dp()).fill_max_height().background(Color::White));
+        },
+    );
+}
+
+/// A part on the timeline: its frames; yellow when selected; its speed when not 1×.
+#[kompozable]
+fn Part(index: usize, seg: Segment, source_len: f32, frames: Vec<Option<PathBuf>>, selected: MutableState<Option<usize>>) {
+    let on = selected.get() == Some(index);
+    // (the timeline's scale exactly: the handles and the playhead are placed by the same reckoning)
+    let width_dp = seg.length() / 1000.0 * DP_PER_SECOND;
+    let tiles = ((width_dp / TILE_DP).ceil() as usize).max(1);
+    let shape = RoundedCornerShape(6.dp());
+    let mut m = Modifier.width(width_dp.dp()).height(60.dp()).padding_hv(1.dp(), 0.dp()).clip(shape.clone());
+    if on {
+        m = m.border(2.dp(), ACCENT, std::sync::Arc::new(shape.clone()));
+    }
+    let sel = selected.clone();
+    Box(
+        modifier = m.clickable(on_click = move || sel.set(if sel.get() == Some(index) { None } else { Some(index) })),
+        content = move || {
+            let frames = frames.clone();
+            Row(
+                modifier = Modifier.fill_max_size(),
+                content = move || {
+                    for k in 0..tiles {
+                        // the frame of the source time this tile is at
+                        let source = seg.source_in + (k as f32 + 0.5) / tiles as f32 * (seg.source_out - seg.source_in);
+                        let fi = ((source / source_len.max(1.0)) * FRAMES as f32).floor().clamp(0.0, (FRAMES - 1) as f32) as usize;
+                        let f = frames.get(fi).cloned().flatten();
+                        Box(
+                            modifier = Modifier.weight(1.0).fill_max_height().background(Color::from_argb(0xFF2A2A2A)),
+                            content = move || {
+                                if let Some(path) = f.clone() {
+                                    AsyncImage(path.to_string_lossy().to_string(), None, modifier = Modifier.fill_max_size(), content_scale = ContentScale::Crop);
+                                }
+                            },
+                        );
+                    }
+                },
+            );
+            if seg.speed != 1.0 {
+                Text(
+                    format!("{}×", seg.speed),
+                    color = Color::White,
+                    style = MaterialTheme::typography().label_small,
+                    modifier = Modifier.align(Alignment::BottomStart).padding(4.dp()).background(Color::Black.copy(alpha = 0.5)).padding_hv(4.dp(), 1.dp()),
+                );
+            }
+        },
+    );
+}
+
+/// The tool bar under the timeline: the main tools (editor, turn, sound); the editor's (back, split, speed, volume,
+/// delete) acting on the selected part, else the one under the playhead.
+#[kompozable]
+fn Tools(edit: VideoEdit, bar: MutableState<Bar>, selected: MutableState<Option<usize>>, playhead: MutableState<f32>, change: Rc<dyn Fn(VideoEdit)>) {
+    let target = selected.get().unwrap_or_else(|| edit.locate(playhead.get()).0).min(edit.segments.len() - 1);
+    let seg: Segment = edit.segments[target];
+    let mode = bar.get();
+    Column(
+        modifier = Modifier.fill_max_width().window_insets_padding(WindowInsets::navigation_bars()).padding_sides(top = 8.dp(), bottom = 12.dp()),
+        content = move || {
+            if mode == Bar::Speed {
+                let (e, c) = (edit.clone(), change.clone());
+                TileRow(Rc::new(move |this: &mut LazyListScope| {
+                    for sp in SPEEDS {
+                        let (e, c) = (e.clone(), c.clone());
+                        this.item(content = move || {
+                            let (e, c) = (e.clone(), c.clone());
+                            ToolTile(
+                                Icons::Filled::Speed(),
+                                format!("{sp}×"),
+                                Color::White,
+                                Rc::new(move || {
+                                    let mut n = e.clone();
+                                    n.segments[target].speed = sp;
+                                    c(n);
+                                }),
+                                selected = seg.speed == sp,
+                            );
+                        });
+                    }
+                }));
+            }
+            if mode == Bar::Volume {
+                let (e, c) = (edit.clone(), change.clone());
+                let live = remember_keyed((target, seg.volume.to_bits()), || mutable_state_of(seg.volume));
+                let (l1, l2) = (live.clone(), live.clone());
+                Text(format!("{} %", (live.get() * 100.0).round()), color = Color::White, modifier = Modifier.padding_hv(24.dp(), 0.dp()));
+                Slider(
+                    live.get(),
+                    on_value_change = move |v| l1.set(v),
+                    value_range = 0.0..=2.0,
+                    on_value_change_finished = Some(Rc::new(move || {
+                        let mut n = e.clone();
+                        n.segments[target].volume = (l2.get() * 20.0).round() / 20.0;
+                        c(n);
+                    })),
+                    modifier = Modifier.padding_hv(24.dp(), 0.dp()),
+                );
+            }
+            let (e, c, b, s, ph) = (edit.clone(), change.clone(), bar.clone(), selected.clone(), playhead.clone());
+            TileRow(Rc::new(move |this: &mut LazyListScope| {
+                if mode == Bar::Main {
+                    let b = b.clone();
+                    this.item(content = move || {
+                        let b = b.clone();
+                        ToolTile(Icons::Filled::ContentCut(), string_resource(Res::string::video_tool_edit()), Color::White, Rc::new(move || b.set(Bar::Edit)));
+                    });
+                    let (e1, c1) = (e.clone(), c.clone());
+                    this.item(content = move || {
+                        let (e, c) = (e1.clone(), c1.clone());
+                        let turned = e.quarter_turns != 0;
+                        ToolTile(
+                            Icons::Filled::Rotate90DegreesCcw(),
+                            string_resource(Res::string::rotate()),
+                            Color::White,
+                            Rc::new(move || {
+                                let mut n = e.clone();
+                                n.quarter_turns = (n.quarter_turns + 1) % 4;
+                                c(n);
+                            }),
+                            marked = turned,
+                        );
+                    });
+                    let (e2, c2) = (e.clone(), c.clone());
+                    this.item(content = move || {
+                        let (e, c) = (e2.clone(), c2.clone());
+                        let muted = e.mute;
+                        ToolTile(
+                            if muted { Icons::AutoMirrored::Filled::VolumeOff() } else { Icons::AutoMirrored::Filled::VolumeUp() },
+                            string_resource(if muted { Res::string::sound_off() } else { Res::string::sound_on() }),
+                            Color::White,
+                            Rc::new(move || {
+                                let mut n = e.clone();
+                                n.mute = !n.mute;
+                                c(n);
+                            }),
+                            selected = muted,
+                        );
+                    });
+                    return;
+                }
+                let b0 = b.clone();
+                this.item(content = move || {
+                    let b = b0.clone();
+                    ToolTile(Icons::AutoMirrored::Filled::ArrowBack(), string_resource(Res::string::back()), Color::White, Rc::new(move || b.set(Bar::Main)));
+                });
+                let (e1, c1, s1, ph1) = (e.clone(), c.clone(), s.clone(), ph.clone());
+                this.item(content = move || {
+                    let (e, c, s, ph) = (e1.clone(), c1.clone(), s1.clone(), ph1.clone());
+                    ToolTile(
+                        Icons::Filled::ContentCut(),
+                        string_resource(Res::string::video_split()),
+                        Color::White,
+                        Rc::new(move || {
+                            let mut n = e.clone();
+                            if let Some(i) = n.split_at(ph.get()) {
+                                s.set(Some(i));
+                                c(n);
+                            }
+                        }),
+                    );
+                });
+                let b1 = b.clone();
+                this.item(content = move || {
+                    let b = b1.clone();
+                    ToolTile(
+                        Icons::Filled::Speed(),
+                        string_resource(Res::string::video_speed()),
+                        Color::White,
+                        Rc::new(move || b.set(if b.get() == Bar::Speed { Bar::Edit } else { Bar::Speed })),
+                        selected = mode == Bar::Speed,
+                    );
+                });
+                let b2 = b.clone();
+                this.item(content = move || {
+                    let b = b2.clone();
+                    ToolTile(
+                        Icons::AutoMirrored::Filled::VolumeUp(),
+                        string_resource(Res::string::video_volume()),
+                        Color::White,
+                        Rc::new(move || b.set(if b.get() == Bar::Volume { Bar::Edit } else { Bar::Volume })),
+                        selected = mode == Bar::Volume,
+                    );
+                });
+                let (e3, c3, s3) = (e.clone(), c.clone(), s.clone());
+                this.item(content = move || {
+                    let (e, c, s) = (e3.clone(), c3.clone(), s3.clone());
+                    let can = e.segments.len() > 1;
+                    ToolTile(
+                        Icons::Outlined::Delete(),
+                        string_resource(Res::string::delete()),
+                        Color::White,
+                        Rc::new(move || {
+                            let mut n = e.clone();
+                            if n.delete(target) {
+                                s.set(None);
+                                c(n);
+                            }
+                        }),
+                        enabled = can,
+                    );
+                });
+            }));
+        },
+    );
+}

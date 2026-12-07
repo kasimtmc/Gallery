@@ -139,10 +139,8 @@ pub fn ViewerBar(
             }
             let fav = item.favorite;
             Action(Icons::Outlined::Share(), string_resource(Res::string::share()), Rc::new(move || bridge().share(&a)), tint = Color::White);
-            if item.kind == gallery_index::MediaKind::Image {
-                let (edit, it) = (on_edit.clone(), item.clone());
-                Action(Icons::Outlined::Edit(), string_resource(Res::string::edit()), Rc::new(move || edit(it.clone())), tint = Color::White);
-            }
+            let (edit, it) = (on_edit.clone(), item.clone());
+            Action(Icons::Outlined::Edit(), string_resource(Res::string::edit()), Rc::new(move || edit(it.clone())), tint = Color::White);
             Action(
                 if fav { Icons::Filled::Favorite() } else { Icons::Outlined::FavoriteBorder() },
                 string_resource(if fav { Res::string::unfavorite() } else { Res::string::favorite() }),

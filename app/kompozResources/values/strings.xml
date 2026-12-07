@@ -34,6 +34,14 @@
     <string name="more_actions">More</string>
     <string name="set_as">Set as wallpaper or contact photo</string>
     <string name="open_with">Open with another app</string>
+    <string name="video_not_editable">This video's format can't be cut here (MP4 and 3GP can).</string>
+    <string name="sound_on">Sound</string>
+    <string name="sound_off">Muted</string>
+    <string name="trim">Trim</string>
+    <string name="video_tool_edit">Editor</string>
+    <string name="video_split">Split</string>
+    <string name="video_speed">Speed</string>
+    <string name="video_volume">Volume</string>
     <string name="favorites">Favorites</string>
     <string name="videos">Videos</string>
     <string name="trash">Trash</string>

@@ -209,6 +209,37 @@ impl Bridge for Android {
         });
     }
 
+    fn edit_video(&self, item: &MediaItem, start_ms: i64, end_ms: i64, rotation: i32, mute: bool, name: &str) -> Option<i64> {
+        self.call(c"editVideo", c"(JJJIZ[B)J", |env, obj, m| {
+            let n = env.new_bytes(name.as_bytes())?;
+            env.call_long(
+                obj,
+                m,
+                &[
+                    jvalue::from(item.id),
+                    jvalue::from(start_ms * 1000),
+                    jvalue::from(end_ms * 1000),
+                    jvalue::from(rotation),
+                    jvalue::from(mute),
+                    jvalue::from(n.object()),
+                ],
+            )
+        })
+        .filter(|&id| id >= 0)
+    }
+
+    fn export_video(&self, spec: &str, name: &str) -> Option<i64> {
+        self.call(c"exportVideo", c"([B[B)J", |env, obj, m| {
+            let (s, n) = (env.new_bytes(spec.as_bytes())?, env.new_bytes(name.as_bytes())?);
+            env.call_long(obj, m, &[jvalue::from(s.object()), jvalue::from(n.object())])
+        })
+        .filter(|&id| id >= 0)
+    }
+
+    fn export_progress(&self) -> f32 {
+        self.call(c"exportProgress", c"()F", |env, obj, m| env.call_float(obj, m, &[])).unwrap_or(0.0)
+    }
+
     fn has_location(&self) -> bool {
         self.call(c"hasLocation", c"()Z", |env, obj, m| Some(env.call_boolean(obj, m, &[]))).unwrap_or(false)
     }

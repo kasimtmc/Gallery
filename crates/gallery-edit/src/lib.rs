@@ -8,6 +8,7 @@ mod export;
 mod geometry;
 mod history;
 mod stack;
+pub mod video;
 
 pub use export::{Error, QUALITY, export, export_image, has_clear_parts, load_oriented, read_orientation};
 pub use crop::{Corner, centered_crop, move_corner};

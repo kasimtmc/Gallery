@@ -296,6 +296,204 @@ object GalleryBridge {
         }
     }
 
+    /**
+     * A video's edited copy (Plan 7): its samples from `startUs` (from the key frame before it) to `endUs` copied
+     * without re-encoding into a new MP4, turned `rotation` degrees more (the container's orientation), its sound left
+     * out if `mute`; put next to the original. Its id, or -1 (a format MediaMuxer can't write, a failure).
+     * On the caller's thread (a worker of the Rust side).
+     */
+    fun editVideo(srcId: Long, startUs: Long, endUs: Long, rotation: Int, mute: Boolean, name: ByteArray): Long {
+        val resolver = activity.contentResolver
+        val src = contentUri(srcId, true)
+        val tmp = File(activity.cacheDir, "edited-video.mp4").apply { delete() }
+        val extractor = android.media.MediaExtractor()
+        var muxer: android.media.MediaMuxer? = null
+        try {
+            resolver.openFileDescriptor(src, "r")!!.use { extractor.setDataSource(it.fileDescriptor) }
+            val retriever = android.media.MediaMetadataRetriever()
+            val baseRotation = try {
+                retriever.setDataSource(activity, src)
+                retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
+            } catch (e: Exception) { 0 } finally { retriever.release() }
+            val m = android.media.MediaMuxer(tmp.path, android.media.MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            muxer = m
+            m.setOrientationHint(((baseRotation + rotation) % 360 + 360) % 360)
+            val tracks = HashMap<Int, Int>()
+            var maxSize = 1 shl 20
+            for (i in 0 until extractor.trackCount) {
+                val f = extractor.getTrackFormat(i)
+                val mime = f.getString(android.media.MediaFormat.KEY_MIME) ?: continue
+                val audio = mime.startsWith("audio/")
+                if (!audio && !mime.startsWith("video/")) continue
+                if (audio && mute) continue
+                extractor.selectTrack(i)
+                tracks[i] = m.addTrack(f)
+                if (f.containsKey(android.media.MediaFormat.KEY_MAX_INPUT_SIZE)) {
+                    maxSize = maxOf(maxSize, f.getInteger(android.media.MediaFormat.KEY_MAX_INPUT_SIZE))
+                }
+            }
+            if (tracks.isEmpty()) return -1
+            extractor.seekTo(startUs, android.media.MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+            val buffer = java.nio.ByteBuffer.allocate(maxSize)
+            val info = android.media.MediaCodec.BufferInfo()
+            val done = HashSet<Int>()
+            var first = -1L
+            m.start()
+            while (done.size < tracks.size) {
+                val track = extractor.sampleTrackIndex
+                if (track < 0) break
+                val size = extractor.readSampleData(buffer, 0)
+                if (size < 0) break
+                val t = extractor.sampleTime
+                if (t > endUs) {
+                    done.add(track)
+                } else {
+                    if (first < 0) first = t
+                    info.set(0, size, maxOf(0L, t - first),
+                        if (extractor.sampleFlags and android.media.MediaExtractor.SAMPLE_FLAG_SYNC != 0)
+                            android.media.MediaCodec.BUFFER_FLAG_KEY_FRAME else 0)
+                    m.writeSampleData(tracks[track]!!, buffer, info)
+                }
+                extractor.advance()
+            }
+            m.stop()
+            m.release()
+            muxer = null
+            return insertVideo(tmp, src, name)
+        } catch (e: Exception) {
+            return -1
+        } finally {
+            try { muxer?.release() } catch (e: Exception) {}
+            extractor.release()
+            tmp.delete()
+        }
+    }
+
+    /** `tmp` put in MediaStore next to the video `src` (its folder, its date taken) under `name`: its id, or -1. */
+    private fun insertVideo(tmp: File, src: Uri, name: ByteArray): Long {
+        val resolver = activity.contentResolver
+        var folder = "Movies/Gallery/"
+        var taken = System.currentTimeMillis()
+        resolver.query(src, arrayOf(MediaStore.MediaColumns.RELATIVE_PATH, MediaStore.MediaColumns.DATE_TAKEN), null, null, null)?.use {
+            if (it.moveToFirst()) {
+                it.getString(0)?.let { p -> folder = p }
+                if (!it.isNull(1)) taken = it.getLong(1)
+            }
+        }
+        val values = android.content.ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, String(name))
+            put(MediaStore.MediaColumns.MIME_TYPE, "video/mp4")
+            put(MediaStore.MediaColumns.RELATIVE_PATH, folder)
+            put(MediaStore.MediaColumns.DATE_TAKEN, taken)
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        val uri = resolver.insert(MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), values) ?: return -1
+        return try {
+            resolver.openOutputStream(uri, "w")!!.use { out -> tmp.inputStream().use { it.copyTo(out) } }
+            resolver.update(uri, android.content.ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+            ContentUris.parseId(uri)
+        } catch (e: Exception) {
+            resolver.delete(uri, null, null)
+            -1
+        }
+    }
+
+    /** How far the running export is (0..1), for the editor's bar. */
+    @Volatile var exportProgress: Float = 0f
+
+    fun exportProgress(): Float = exportProgress
+
+    /**
+     * A video's edit exported with Media3 Transformer (re-encoded): `spec` the edit as JSON (gallery-edit's
+     * VideoEdit::to_json: the source's id; its parts, each `in`/`out` ms, `speed`, `volume`; `rotation` degrees
+     * clockwise; `mute`), put next to the source under `name`. Its id, or -1. Blocks the caller (a Rust worker).
+     */
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    fun exportVideo(spec: ByteArray, name: ByteArray): Long {
+        val json = org.json.JSONObject(String(spec))
+        val src = contentUri(json.getLong("id"), true)
+        val rotation = json.optInt("rotation", 0)
+        val mute = json.optBoolean("mute", false)
+        val parts = json.getJSONArray("parts")
+        val items = (0 until parts.length()).map { k ->
+            val p = parts.getJSONObject(k)
+            val clip = androidx.media3.common.MediaItem.ClippingConfiguration.Builder()
+                .setStartPositionMs(p.getLong("in")).setEndPositionMs(p.getLong("out")).build()
+            val item = androidx.media3.common.MediaItem.Builder().setUri(src).setClippingConfiguration(clip).build()
+            val speed = p.optDouble("speed", 1.0).toFloat()
+            val volume = p.optDouble("volume", 1.0).toFloat()
+            val video = mutableListOf<androidx.media3.common.Effect>()
+            val audio = mutableListOf<androidx.media3.common.audio.AudioProcessor>()
+            // (Media3 turns counter-clockwise)
+            if (rotation % 360 != 0) {
+                video += androidx.media3.effect.ScaleAndRotateTransformation.Builder()
+                    .setRotationDegrees(((360 - rotation) % 360).toFloat()).build()
+            }
+            if (volume != 1f) {
+                val mixer = androidx.media3.common.audio.ChannelMixingAudioProcessor()
+                for (channels in 1..8) {
+                    mixer.putChannelMixingMatrix(
+                        androidx.media3.common.audio.ChannelMixingMatrix.createForConstantGain(channels, channels).scaleBy(volume))
+                }
+                audio += mixer
+            }
+            val builder = androidx.media3.transformer.EditedMediaItem.Builder(item)
+                .setRemoveAudio(mute)
+                .setEffects(androidx.media3.transformer.Effects(audio, video))
+            if (speed != 1f) {
+                builder.setSpeed(object : androidx.media3.common.audio.SpeedProvider {
+                    override fun getSpeed(timeUs: Long): Float = speed
+                    override fun getNextSpeedChangeTimeUs(timeUs: Long): Long = androidx.media3.common.C.TIME_UNSET
+                })
+            }
+            builder.build()
+        }
+        val sequence = androidx.media3.transformer.EditedMediaItemSequence.Builder(items).build()
+        val composition = androidx.media3.transformer.Composition.Builder(sequence).build()
+        val tmp = File(activity.cacheDir, "exported-video.mp4").apply { delete() }
+        val thread = android.os.HandlerThread("gallery-export").apply { start() }
+        val handler = Handler(thread.looper)
+        val done = java.util.concurrent.CountDownLatch(1)
+        var ok = false
+        exportProgress = 0f
+        handler.post {
+            val transformer = androidx.media3.transformer.Transformer.Builder(activity)
+                .setLooper(thread.looper)
+                .addListener(object : androidx.media3.transformer.Transformer.Listener {
+                    override fun onCompleted(c: androidx.media3.transformer.Composition, r: androidx.media3.transformer.ExportResult) {
+                        ok = true
+                        done.countDown()
+                    }
+                    override fun onError(c: androidx.media3.transformer.Composition, r: androidx.media3.transformer.ExportResult,
+                                         e: androidx.media3.transformer.ExportException) {
+                        android.util.Log.w("gallery", "export failed", e)
+                        done.countDown()
+                    }
+                })
+                .build()
+            transformer.start(composition, tmp.path)
+            // its progress, a few times a second
+            val holder = androidx.media3.transformer.ProgressHolder()
+            val poll = object : Runnable {
+                override fun run() {
+                    if (done.count == 0L) return
+                    if (transformer.getProgress(holder) == androidx.media3.transformer.Transformer.PROGRESS_STATE_AVAILABLE) {
+                        exportProgress = holder.progress / 100f
+                    }
+                    handler.postDelayed(this, 250)
+                }
+            }
+            handler.post(poll)
+        }
+        done.await()
+        thread.quitSafely()
+        return try {
+            if (ok) insertVideo(tmp, src, name) else -1
+        } finally {
+            tmp.delete()
+        }
+    }
+
     private var pendingOverwrite: Pair<Long, String>? = null
 
     /** The edit written over the original, after the system's confirmation (nativeRequestResult 104). */

@@ -204,23 +204,7 @@ pub fn PlayerScreen(source: String, title: String, on_close: Rc<dyn Fn()>) {
             .pointer_input((source.clone(), 1), drags),
         content = move || {
             // The picture: mpv draws on a surface of its own under the controls (they show through its hole).
-            let sp = surface_player.clone();
-            AndroidExternalSurface(
-                modifier = Modifier.fill_max_size().picture_in_picture_source_rect_hint(),
-                on_init = move |scope| {
-                    let sp = sp.clone();
-                    scope.on_surface(move |_, surface, width, height| {
-                        let sp = sp.clone();
-                        async move {
-                            sp.attach_surface(Some(surface.java_surface() as i64), (width, height));
-                            let (a, b) = (sp.clone(), sp.clone());
-                            surface.on_changed(move |_, w, h| a.surface_resized((w, h)));
-                            // (mpv stops drawing into it before this returns: setting vo waits for it)
-                            surface.on_destroyed(move |_| b.attach_surface(None, (0, 0)));
-                        }
-                    });
-                },
-            );
+            VideoSurface(surface_player.clone(), Modifier.fill_max_size().picture_in_picture_source_rect_hint());
             if in_pip {
                 return;
             }
@@ -410,6 +394,27 @@ fn Controls(
                     );
                 },
             );
+        },
+    );
+}
+
+/// Where a player's mpv draws: a surface of its own under the composable (what is over it shows through its hole).
+#[kompozable]
+pub fn VideoSurface(player: Rc<Player>, modifier: Modifier) {
+    AndroidExternalSurface(
+        modifier = modifier,
+        on_init = move |scope| {
+            let sp = player.clone();
+            scope.on_surface(move |_, surface, width, height| {
+                let sp = sp.clone();
+                async move {
+                    sp.attach_surface(Some(surface.java_surface() as i64), (width, height));
+                    let (a, b) = (sp.clone(), sp.clone());
+                    surface.on_changed(move |_, w, h| a.surface_resized((w, h)));
+                    // (mpv stops drawing into it before this returns: setting vo waits for it)
+                    surface.on_destroyed(move |_| b.attach_surface(None, (0, 0)));
+                }
+            });
         },
     );
 }

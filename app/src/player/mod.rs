@@ -112,6 +112,19 @@ impl Player {
         let _ = self.mpv.set_property("video-zoom", &format!("{:.3}", factor.max(1.0).log2()));
     }
 
+    /// The picture turned `degrees` more (as shown; the file is untouched).
+    pub fn set_rotation(&self, degrees: i32) {
+        let _ = self.mpv.set_property("video-rotate", &degrees.rem_euclid(360).to_string());
+    }
+
+    pub fn set_mute(&self, mute: bool) {
+        let _ = self.mpv.set_property("mute", if mute { "yes" } else { "no" });
+    }
+
+    pub fn play(&self) {
+        let _ = self.mpv.set_property("pause", "no");
+    }
+
     pub fn set_speed(&self, speed: f32) {
         let _ = self.mpv.set_property("speed", &speed.to_string());
     }
@@ -164,6 +177,11 @@ impl Player {
 /// the videos the system's thumbnailer can't read (AVI, WMV…). A frame a tenth in (a title's black first frame
 /// skipped); false if it couldn't (no video track, not readable, 15 s gone).
 pub fn video_thumbnail(path: &str, size: u32, out: &std::path::Path) -> bool {
+    video_frame(path, "10%", size, out)
+}
+
+/// A video's frame at `at` (mpv's `start`: seconds, or a share like "10%") as a JPEG, its longer side `size` px.
+pub fn video_frame(path: &str, at: &str, size: u32, out: &std::path::Path) -> bool {
     let Some(parent) = out.parent() else { return false };
     let dir = parent.join(format!(".frame-{}-{}", std::process::id(), next_number()));
     if std::fs::create_dir_all(&dir).is_err() {
@@ -177,7 +195,7 @@ pub fn video_thumbnail(path: &str, size: u32, out: &std::path::Path) -> bool {
         ("vo-image-jpeg-quality", "85"),
         ("vo-image-outdir", dir_text.as_str()),
         ("frames", "1"),
-        ("start", "10%"),
+        ("start", at),
         ("hr-seek", "no"),
         ("audio", "no"),
         ("sub", "no"),

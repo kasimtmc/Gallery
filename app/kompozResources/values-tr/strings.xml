@@ -33,6 +33,14 @@
     <string name="more_actions">Daha fazla</string>
     <string name="set_as">Duvar kağıdı ya da kişi fotoğrafı yap</string>
     <string name="open_with">Başka uygulamada aç</string>
+    <string name="video_not_editable">Bu videonun biçimi burada kesilemiyor (MP4 ve 3GP kesilebilir).</string>
+    <string name="sound_on">Ses açık</string>
+    <string name="sound_off">Sessiz</string>
+    <string name="trim">Kes</string>
+    <string name="video_tool_edit">Düzenleyici</string>
+    <string name="video_split">Böl</string>
+    <string name="video_speed">Hız</string>
+    <string name="video_volume">Ses seviyesi</string>
     <string name="favorites">Favoriler</string>
     <string name="videos">Videolar</string>
     <string name="trash">Çöp kutusu</string>

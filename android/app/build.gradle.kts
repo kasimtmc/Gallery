@@ -64,6 +64,9 @@ dependencies {
     implementation(project(":kompoz"))
     // (the video and audio players' engine; an app that plays no media can drop it and its settings line)
     implementation(project(":kompoz-media"))
+    // The video editor's export (Plan 7): cuts, speeds, volumes, turns, effects, re-encoded on the device (Apache-2.0).
+    implementation("androidx.media3:media3-transformer:1.11.1")
+    implementation("androidx.media3:media3-effect:1.11.1")
     // ONNX Runtime (Microsoft's, MIT): only its libonnxruntime.so, taken out of the AAR (`ortJniLibs` below). The
     // AAR itself isn't a dependency: it would add the INTERNET permission and a telemetry initializer.
     onnxruntime("com.microsoft.onnxruntime:onnxruntime-android:1.32.0@aar")
