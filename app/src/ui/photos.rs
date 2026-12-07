@@ -22,11 +22,14 @@ pub fn FilteredGrid(library: Library, filter: Filter, columns: MutableState<u32>
         // (each photo's day by the local time on its own date: summer time counted)
         let offset = chrono::Local;
         let keep = move |i: &gallery_index::MediaItem| filter.keeps(i);
-        Rc::new(if months {
+        let t = std::time::Instant::now();
+        let entries = Rc::new(if months {
             month_entries(&group_by_month_where(&items, &offset, keep))
         } else {
             day_entries(&group_by_day_where(&items, &offset, keep))
-        })
+        });
+        crate::perf::took(&format!("grouping {} items", items.len()), t);
+        entries
     });
     // The order the viewer pages through: the grid's items, top to bottom.
     let order: Rc<[usize]> = remember_keyed(key, || {

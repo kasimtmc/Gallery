@@ -44,6 +44,34 @@ fn parse_row(line: &str) -> Option<MediaItem> {
     })
 }
 
+/// The rows of `items` (as [`media_from_rows`] reads them back): the library kept between runs.
+pub fn media_to_rows(items: &[MediaItem]) -> String {
+    let mut out = String::with_capacity(items.len() * 160);
+    for i in items {
+        use std::fmt::Write;
+        let _ = writeln!(
+            out,
+            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+            i.id,
+            clean_field(&i.path),
+            clean_field(&i.mime),
+            if i.kind == MediaKind::Video { 'V' } else { 'I' },
+            i.taken_ms,
+            i.modified_ms,
+            i.width,
+            i.height,
+            i.size,
+            i.duration_ms,
+            i.bucket_id,
+            clean_field(&i.bucket_name),
+            i.favorite as u8,
+            i.trashed as u8,
+            i.expires_ms,
+        );
+    }
+    out
+}
+
 /// A text field made safe for a row: tabs and line breaks become spaces.
 pub fn clean_field(s: &str) -> String {
     s.chars().map(|c| if matches!(c, '\t' | '\n' | '\r') { ' ' } else { c }).collect()

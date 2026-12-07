@@ -54,3 +54,10 @@ fn tabs_in_names_do_not_break_parse() {
     // The Kotlin side writes names through `clean()`, which turns tabs and newlines into spaces.
     assert_eq!(clean_field("a\tb\nc\rd"), "a b c d");
 }
+
+/// The library kept between runs reads back as it was written.
+#[test]
+fn media_to_rows_round_trips() {
+    let items = media_from_rows(&format!("{IMG}\n{VID}"));
+    assert_eq!(media_from_rows(&media_to_rows(&items)), items);
+}

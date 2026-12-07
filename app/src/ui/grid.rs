@@ -97,6 +97,33 @@ pub fn MediaGrid(
     let n = columns.get();
     let count = entries.len() as i32;
     let size = thumb_size(n);
+    // measured (docs/perf.md): the first frame the grid is drawn in, each scroll's frames
+    if crate::perf::enabled() {
+        // (once per run; a grid that leaves the composition says so: it would lose its scroll)
+        static FIRST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+        let n = entries.len();
+        SideEffect(move || {
+            if n > 0 && FIRST.swap(false, std::sync::atomic::Ordering::Relaxed) {
+                crate::perf::mark(&format!("first grid frame ({n} entries)"));
+            }
+        });
+        DisposableEffect((), || on_dispose(|| crate::perf::mark("grid left the composition")));
+        let scrolling = grid.is_scroll_in_progress();
+        let frames = remember(|| std::rc::Rc::new(std::cell::RefCell::new(Vec::<i64>::new())));
+        let g = grid.clone();
+        LaunchedEffect(scrolling, async move {
+            if scrolling {
+                frames.borrow_mut().clear();
+                while g.is_scroll_in_progress() {
+                    let t = with_frame_nanos(|t| t).await;
+                    frames.borrow_mut().push(t);
+                }
+            } else {
+                crate::perf::scroll_frames(&frames.borrow());
+                frames.borrow_mut().clear();
+            }
+        });
+    }
     LazyVerticalGrid(
         columns = GridCells::Fixed(n as i32),
         state = Some(grid.clone()),

@@ -92,10 +92,17 @@ fn work(index: &'static Index) {
         todo.sort_by_key(|i| std::cmp::Reverse(i.sort_time_ms()));
         let total = todo.len();
         let mut done = 0;
-        // what left the library leaves the index
+        // what left the library leaves the index, its file too
         {
             let ids: std::collections::HashSet<i64> = todo.iter().map(|i| i.id).collect();
             index.vectors.lock().unwrap().retain(|id, _| ids.contains(id));
+            for entry in std::fs::read_dir(dir()).into_iter().flatten().flatten() {
+                let name = entry.file_name().to_string_lossy().to_string();
+                let id = name.split('_').next().and_then(|n| n.parse::<i64>().ok());
+                if id.is_some_and(|id| !ids.contains(&id)) {
+                    let _ = std::fs::remove_file(entry.path());
+                }
+            }
         }
         for item in todo {
             if index.items.lock().unwrap().1 {

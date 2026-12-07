@@ -14,6 +14,7 @@ use std::sync::Arc;
 
 #[kompozable]
 pub fn Root() {
+    crate::perf::started();
     let version = remember(|| mutable_state_of(0u64));
     let library = remember(|| mutable_state_of(Library::default()));
     DisposableEffect((), || {
@@ -25,11 +26,43 @@ pub fn Root() {
     LaunchedEffect(version.get(), async {
         if version.get() > 0 {
             delay(300).await;
+        } else {
+            // The first read: the library as the last run left it shows at once (reading 20 000 items from the
+            // system takes ~0.6 s), the system's own replaces it a moment later.
+            let kept = with_context_background(Dispatchers::IO, || async {
+                let b = bridge();
+                let permission = b.permission();
+                if permission == Permission::None {
+                    return None;
+                }
+                let t = std::time::Instant::now();
+                let text = std::fs::read_to_string(b.cache_dir().join("library.tsv")).ok()?;
+                let items = gallery_index::media_from_rows(&text);
+                crate::perf::took(&format!("reading the kept library ({} items)", items.len()), t);
+                (!items.is_empty()).then_some((items, permission))
+            })
+            .await;
+            if let Some((items, permission)) = kept {
+                library.set(Library { items: Arc::from(items), permission, loaded: true, airlink: None });
+            }
         }
         let (items, permission, airlink) = with_context_background(Dispatchers::IO, || async {
             let b = bridge();
             let permission = b.permission();
-            (b.query_media(true), permission, b.airlink_status())
+            let t = std::time::Instant::now();
+            let items = b.query_media(true);
+            crate::perf::took(&format!("reading the library ({} items)", items.len()), t);
+            // kept for the next start (none kept without permission)
+            let kept = b.cache_dir().join("library.tsv");
+            if permission == Permission::None {
+                let _ = std::fs::remove_file(&kept);
+            } else {
+                let tmp = kept.with_extension("part");
+                if std::fs::write(&tmp, gallery_index::media_to_rows(&items)).is_ok() {
+                    let _ = std::fs::rename(&tmp, &kept);
+                }
+            }
+            (items, permission, b.airlink_status())
         })
         .await;
         let items: Arc<[gallery_index::MediaItem]> = Arc::from(items);

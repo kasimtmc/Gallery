@@ -4,6 +4,7 @@
 #![allow(non_snake_case)]
 
 pub mod downloads;
+pub mod perf;
 pub mod platform;
 pub mod player;
 pub mod search;
