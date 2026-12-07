@@ -136,4 +136,14 @@
     <string name="ai_no_models">Yapay zekâ modelleri bu cihazda henüz yok</string>
     <string name="ai_failed">Olmadı: %1$s</string>
     <string name="ai_selection_old">seçim geri almadan önceki resmin, yeniden seç</string>
+    <string name="ai_enhance">İyileştir</string>
+    <string name="ai_colorize">Renklendir</string>
+    <string name="ai_styles">Stiller</string>
+    <string name="ai_styles_hint">Bir stil seç</string>
+    <string name="ai_sketch">Karakalem</string>
+    <string name="style_mosaic">Mozaik</string>
+    <string name="style_candy">Şeker</string>
+    <string name="style_rain_princess">Yağmur prensesi</string>
+    <string name="style_udnie">Udnie</string>
+    <string name="style_pointilism">Puantilizm</string>
 </resources>

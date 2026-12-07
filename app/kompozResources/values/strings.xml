@@ -137,4 +137,14 @@
     <string name="ai_no_models">The AI models aren\'t on this device yet</string>
     <string name="ai_failed">It didn\'t work: %1$s</string>
     <string name="ai_selection_old">the selection is of the picture before the undo, select again</string>
+    <string name="ai_enhance">Enhance</string>
+    <string name="ai_colorize">Colorize</string>
+    <string name="ai_styles">Styles</string>
+    <string name="ai_styles_hint">Pick a style</string>
+    <string name="ai_sketch">Pencil</string>
+    <string name="style_mosaic">Mosaic</string>
+    <string name="style_candy">Candy</string>
+    <string name="style_rain_princess">Rain princess</string>
+    <string name="style_udnie">Udnie</string>
+    <string name="style_pointilism">Pointillism</string>
 </resources>

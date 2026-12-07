@@ -26,3 +26,6 @@ Object removal on big-lama (any size): the region scaled so the hole is ~200 px 
 (a small hole scaled up came out blotchy). On a plain ground the fill's tone is evened out with the ground's (a few
 blurs at the model's size: no measurable cost). Worst case (a region at 1024):
 7.6 s, peak 2.3 GB.
+
+Plan 5b's tools on the desktop (16 cores): enhance 1080×1922 5.2 s, 3000×2000 15.4 s (half size, 256 px tiles);
+colorize 2.0 s (512²); a style 0.9 s (longer side 1024); pencil 1.6 s. On the phone all four worked (2026-12-07).

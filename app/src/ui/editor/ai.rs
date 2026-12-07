@@ -1,12 +1,12 @@
-//! The AI tab: remove the background, select by tapping (keep it or remove it), erase by painting. Each makes a new
-//! base picture (full size, on a worker) that undo takes back; the models run on the device (gallery-ai).
+//! The AI tab: remove the background, select by tapping (keep it or remove it), erase by painting, enhance,
+//! colorize, art styles, pencil drawing. Each makes a new base picture (full size, on a worker) that undo takes back; the models run on the device (gallery-ai).
 
 use super::Bases;
 use super::crop::fitted;
 use crate::Res;
 use crate::platform::bridge;
 use ::image::{GrayImage, Rgba, RgbaImage, imageops};
-use gallery_ai::{Models, Point, background, erase, select::Segmenter};
+use gallery_ai::{Model, Models, Point, Style, background, colorize, enhance, erase, select::Segmenter, style};
 use gallery_edit::History;
 use kompoz::prelude::*;
 use kompoz::ui::draw::DrawScope;
@@ -20,6 +20,18 @@ pub enum Mode {
     None,
     Select,
     Brush,
+    Styles,
+}
+
+/// A style's name.
+fn style_name(s: Style) -> String {
+    string_resource(match s {
+        Style::Mosaic => Res::string::style_mosaic(),
+        Style::Candy => Res::string::style_candy(),
+        Style::RainPrincess => Res::string::style_rain_princess(),
+        Style::Udnie => Res::string::style_udnie(),
+        Style::Pointilism => Res::string::style_pointilism(),
+    })
 }
 
 /// The brush's radius, as a share of the picture's width.
@@ -110,7 +122,13 @@ fn run(
 pub fn AiTools(history: MutableState<History>, bases: MutableState<Bases>, ai: MutableState<AiState>) {
     let scope = remember_coroutine_scope();
     let st = ai.get();
-    let ready = models().all_present();
+    let m = models();
+    // (each tool shows if its models are here)
+    let ready = Model::ALL.iter().any(|x| m.present(*x));
+    let core = [Model::BiRefNetLite, Model::SamEncoder, Model::SamDecoder, Model::Lama].iter().all(|x| m.present(*x));
+    let has = |x: Model| m.present(x);
+    let (can_enhance, can_colorize, can_sketch) = (has(Model::Enhance), has(Model::Colorize), has(Model::Sketch));
+    let styles: Vec<Style> = Style::ALL.into_iter().filter(|s| has(Model::Style(*s))).collect();
     Column(
         modifier = Modifier.fill_max_width().padding_hv(16.dp(), 8.dp()),
         vertical_arrangement = Arrangement::spaced_by(8.dp()),
@@ -206,15 +224,77 @@ pub fn AiTools(history: MutableState<History>, bases: MutableState<Bases>, ai: M
                         },
                     );
                 }
+                Mode::Styles => {
+                    Text(string_resource(Res::string::ai_styles_hint()), color = Color::White);
+                    let (sc, h, b, a) = (scope.clone(), history.clone(), bases.clone(), ai.clone());
+                    let (list, busy) = (styles.clone(), st.busy);
+                    LazyRow(
+                        horizontal_arrangement = Arrangement::spaced_by(8.dp()),
+                        content = move |this: &mut LazyListScope| {
+                            for s in list.clone() {
+                                let (sc, h, b, a) = (sc.clone(), h.clone(), b.clone(), a.clone());
+                                this.item(content = move || {
+                                    let (sc, h, b, a) = (sc.clone(), h.clone(), b.clone(), a.clone());
+                                    AssistChip(
+                                        enabled = !busy,
+                                        on_click = move || run(&sc, &h, &b, &a, move |m, base, _| style::stylize(m, &base, s)),
+                                        label = || Text(style_name(s)),
+                                    );
+                                });
+                            }
+                        },
+                    );
+                }
                 Mode::None => {}
             }
-            let (sc, h, b, a1, a2, a3) = (scope.clone(), history.clone(), bases.clone(), ai.clone(), ai.clone(), ai.clone());
+            let (sc, h, b, a1, a2, a3, a4) = (scope.clone(), history.clone(), bases.clone(), ai.clone(), ai.clone(), ai.clone(), ai.clone());
             let mode = st.mode;
             let busy = st.busy;
+            let has_styles = !styles.is_empty();
             LazyRow(
                 horizontal_arrangement = Arrangement::spaced_by(8.dp()),
                 content = move |this: &mut LazyListScope| {
                     let (sc, h, b, a1, a2, a3) = (sc.clone(), h.clone(), b.clone(), a1.clone(), a2.clone(), a3.clone());
+                    // a one-tap tool: its chip
+                    let tool = |this: &mut LazyListScope,
+                                label: StringResource,
+                                icon: fn() -> ImageVector,
+                                job: fn(&Models, &RgbaImage) -> Result<RgbaImage, gallery_ai::Error>| {
+                        let (sc, h, b, a) = (sc.clone(), h.clone(), b.clone(), a1.clone());
+                        this.item(content = move || {
+                            let (sc, h, b, a) = (sc.clone(), h.clone(), b.clone(), a.clone());
+                            AssistChip(
+                                enabled = !busy,
+                                on_click = move || run(&sc, &h, &b, &a, move |m, base, _| job(m, &base)),
+                                label = || Text(string_resource(label.clone())),
+                                leading_icon = Some(Rc::new(move || VectorIcon(icon(), None, modifier = Modifier.size(18.dp()))) as Rc<dyn Fn()>),
+                            );
+                        });
+                    };
+                    if can_enhance {
+                        tool(this, Res::string::ai_enhance(), || Icons::Filled::AutoFixHigh(), enhance::enhance);
+                    }
+                    if can_colorize {
+                        tool(this, Res::string::ai_colorize(), || Icons::Filled::Colorize(), colorize::colorize);
+                    }
+                    if has_styles {
+                        let a4 = a4.clone();
+                        this.item(content = move || {
+                            let a4 = a4.clone();
+                            FilterChip(
+                                selected = mode == Mode::Styles,
+                                on_click = move || { let mut s = a4.get(); s.mode = if s.mode == Mode::Styles { Mode::None } else { Mode::Styles }; a4.set(s); },
+                                label = || Text(string_resource(Res::string::ai_styles())),
+                                leading_icon = Some(Rc::new(|| VectorIcon(Icons::Filled::Palette(), None, modifier = Modifier.size(18.dp()))) as Rc<dyn Fn()>),
+                            );
+                        });
+                    }
+                    if can_sketch {
+                        tool(this, Res::string::ai_sketch(), || Icons::Filled::Draw(), style::sketch);
+                    }
+                    if !core {
+                        return;
+                    }
                     this.item(content = move || {
                         let (sc, h, b, a1) = (sc.clone(), h.clone(), b.clone(), a1.clone());
                         AssistChip(

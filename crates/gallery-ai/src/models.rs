@@ -18,10 +18,51 @@ pub enum Model {
     SamDecoder,
     /// Object removal (big-lama, smile-forge/big-lama-onnx; Apache-2.0): any size, multiples of 8.
     Lama,
+    /// Enhancement ×4 (Real-ESRGAN's realesr-general-x4v3, CoderViking/realesr-general-x4v3-onnx; BSD-3): any size.
+    Enhance,
+    /// Colorization (DDColor tiny, animateoldphotosai/ddcolor-tiny-onnx; Apache-2.0): 512 × 512.
+    Colorize,
+    /// Pencil drawing (Informative Drawings' line art, rocca/informative-drawings-line-art-onnx; MIT): any size.
+    Sketch,
+    /// An art style (the ONNX model zoo's fast neural style, BSD-3; its height and width freed by
+    /// scripts/free-onnx-dims.py: they said 224 × 224 only).
+    Style(Style),
+}
+
+/// The art styles (fast neural style's five).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Style {
+    Mosaic,
+    Candy,
+    RainPrincess,
+    Udnie,
+    Pointilism,
+}
+
+impl Style {
+    pub const ALL: [Style; 5] = [Style::Mosaic, Style::Candy, Style::RainPrincess, Style::Udnie, Style::Pointilism];
 }
 
 impl Model {
-    pub const ALL: [Model; 4] = [Model::BiRefNetLite, Model::SamEncoder, Model::SamDecoder, Model::Lama];
+    pub const ALL: [Model; 12] = [
+        Model::BiRefNetLite,
+        Model::SamEncoder,
+        Model::SamDecoder,
+        Model::Lama,
+        Model::Enhance,
+        Model::Colorize,
+        Model::Sketch,
+        Model::Style(Style::Mosaic),
+        Model::Style(Style::Candy),
+        Model::Style(Style::RainPrincess),
+        Model::Style(Style::Udnie),
+        Model::Style(Style::Pointilism),
+    ];
+
+    /// Big in memory once loaded (hundreds of MB): only one of these is kept at a time.
+    fn heavy(self) -> bool {
+        matches!(self, Model::BiRefNetLite | Model::Lama | Model::Colorize)
+    }
 
     pub fn file(self) -> &'static str {
         match self {
@@ -29,6 +70,14 @@ impl Model {
             Model::SamEncoder => "mobile_sam_encoder.onnx",
             Model::SamDecoder => "mobile_sam_decoder.onnx",
             Model::Lama => "big_lama.onnx",
+            Model::Enhance => "realesr_general_x4v3.onnx",
+            Model::Colorize => "ddcolor_tiny.onnx",
+            Model::Sketch => "informative_drawings.onnx",
+            Model::Style(Style::Mosaic) => "style_mosaic.onnx",
+            Model::Style(Style::Candy) => "style_candy.onnx",
+            Model::Style(Style::RainPrincess) => "style_rain-princess.onnx",
+            Model::Style(Style::Udnie) => "style_udnie.onnx",
+            Model::Style(Style::Pointilism) => "style_pointilism.onnx",
         }
     }
 
@@ -38,6 +87,10 @@ impl Model {
             Model::SamEncoder => 28_157_093,
             Model::SamDecoder => 16_501_323,
             Model::Lama => 208_851_664,
+            Model::Enhance => 4_866_417,
+            Model::Colorize => 135_602_344,
+            Model::Sketch => 17_193_338,
+            Model::Style(_) => 6_728_223,
         }
     }
 
@@ -47,6 +100,14 @@ impl Model {
             Model::SamEncoder => "580f5fb648ea1062c0aabc26217aed56921985f03f0cbbd852bba81d760cc749",
             Model::SamDecoder => "93915fc7c993ab9d59ab8c9ccd3bce37f7509c81ab4150a74abd4d2abbd8570d",
             Model::Lama => "ef85edd865769c03c753b5faa066be713a46a9c80c8f77954c67c0bb3a4ba2ff",
+            Model::Enhance => "1940a93ee08283a0a7286183186357b1688fe9fa8ede74604b424586aaddf112",
+            Model::Colorize => "5ca87ea29b3ee557ee8aaf33cddb75f9c2f924d7ad09a592136ac70a0265d5d7",
+            Model::Sketch => "1fef40b8f7126d827e30fbebccf95ae9b0b391795df926bf9366a821bad4f498",
+            Model::Style(Style::Mosaic) => "6ec3b22f641c4c1ffad8b34791856be94cd08a24122506a18b1cd2b85240aca5",
+            Model::Style(Style::Candy) => "60f715d453368f6139c4665f76384450d571c26f3e253fb8b0b0f358e65c174d",
+            Model::Style(Style::RainPrincess) => "e29388db32e9bd55e22b4f6ee1689562cf1c210559e99e4c59d93a8959dc9a07",
+            Model::Style(Style::Udnie) => "30b5f0c0dcc7d1ef4710c02fc4940ca14f9cd2c94a20acf0a8adeca5136adebf",
+            Model::Style(Style::Pointilism) => "be2a275136e7bcc54e9b2dae1b5900b8b54a88b53143f52a19d299dcb9a8b0ce",
         }
     }
 }
@@ -57,7 +118,7 @@ pub struct Models {
     dir: PathBuf,
 }
 
-type Sessions = Mutex<HashMap<PathBuf, Arc<Mutex<Session>>>>;
+type Sessions = Mutex<HashMap<Model, Arc<Mutex<Session>>>>;
 
 impl Models {
     pub fn at(dir: PathBuf) -> Models {
@@ -89,8 +150,12 @@ impl Models {
         static SESSIONS: OnceLock<Sessions> = OnceLock::new();
         let path = self.path(m);
         let mut all = SESSIONS.get_or_init(Default::default).lock().unwrap();
-        if let Some(s) = all.get(&path) {
+        if let Some(s) = all.get(&m) {
             return Ok(s.clone());
+        }
+        // one big model kept at a time (one in use stays until its run ends: its Arc)
+        if m.heavy() {
+            all.retain(|k, _| !k.heavy());
         }
         let threads = std::thread::available_parallelism().map_or(4, |n| n.get().min(8));
         let session = Session::builder(environment()?)
@@ -106,7 +171,7 @@ impl Models {
             .commit_from_file(&path)
             .map_err(|e| e.to_string())?;
         let s = Arc::new(Mutex::new(session));
-        all.insert(path, s.clone());
+        all.insert(m, s.clone());
         Ok(s)
     }
 }

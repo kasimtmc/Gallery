@@ -3,11 +3,15 @@
 
 pub mod background;
 pub mod brush;
+pub mod colorize;
+pub mod enhance;
 pub mod erase;
 mod models;
+mod planes;
 pub mod select;
+pub mod style;
 
-pub use models::{Model, Models};
+pub use models::{Model, Models, Style};
 pub use ort;
 pub use select::Point;
 
