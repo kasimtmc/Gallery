@@ -1,5 +1,7 @@
 //! The viewer: the items of the grid it was opened from, one page each; photos zoom (pinch, double tap), videos
-//! open in a player (the system's until Plan 2's). A tap hides and shows the bars. When the library changes under
+//! open in a player (the system's until Plan 2's). A tap hides and shows the bars. A drag down (not zoomed in)
+//! moves the page down and fades the viewer to the grid under it: let go past a fifth of the height, it closes;
+//! before, it springs back. When the library changes under
 //! it (a delete), it stays on the same item, or the next one; it closes when none is left.
 
 use crate::Res;
@@ -33,6 +35,15 @@ pub fn Viewer(
         }
     });
     let bars = remember(|| mutable_state_of(true));
+    // A drag down to close: how far (px), whether a finger is on it, the viewer's height; whether the page on
+    // screen is zoomed in (then its drags are its own).
+    let pull = remember(|| mutable_state_of(0.0f32));
+    let pulling = remember(|| mutable_state_of(false));
+    let height = remember(|| mutable_state_of(1.0f32));
+    let zoomed = remember(|| mutable_state_of(false));
+    let springing = animate_float_as_state(if pulling.get() { pull.get() } else { 0.0 });
+    let y = if pulling.get() { pull.get() } else { springing.get() };
+    let progress = (y / height.get().max(1.0)).clamp(0.0, 1.0);
     let info = remember(|| mutable_state_of(false));
     let close_back = on_close.clone();
     BackHandler(on_back = move || close_back());
@@ -71,13 +82,47 @@ pub fn Viewer(
         crate::platform::set_shown(&shown);
     });
     DisposableEffect((), || on_dispose(|| crate::platform::set_shown(&[])));
+    let mut window = Modifier
+        .fill_max_size()
+        .background(Color::Black.copy(alpha = 1.0 - progress))
+        .on_size_changed({
+            let h = height.clone();
+            move |s: IntSize| h.set(s.height as f32)
+        });
+    if !zoomed.get() {
+        let (p1, p2, p3, d1, d2, d3, h, close) =
+            (pull.clone(), pull.clone(), pull.clone(), pulling.clone(), pulling.clone(), pulling.clone(), height.clone(), on_close.clone());
+        window = window.pointer_input(("pull", shown.get().len()), move |s: kompoz::ui::input::PointerInputScope| {
+            let (p1, p2, p3, d1, d2, d3, h, close) = (p1.clone(), p2.clone(), p3.clone(), d1.clone(), d2.clone(), d3.clone(), h.clone(), close.clone());
+            async move {
+                s.detect_vertical_drag_gestures(move |_, dy: f32| p1.set((p1.get() + dy).max(0.0)))
+                    .on_drag_start(move |_| {
+                        p2.set(0.0);
+                        d1.set(true);
+                    })
+                    .on_drag_end(move || {
+                        // past a fifth of the height: closed; else back
+                        if p3.get() > h.get() / 5.0 {
+                            close();
+                        }
+                        d2.set(false);
+                    })
+                    .on_drag_cancel(move || d3.set(false))
+                    .await
+            }
+        });
+    }
+    let pulled = progress > 0.0;
     Box(
-        modifier = Modifier.fill_max_size().background(Color::Black),
+        modifier = window,
         content = move || {
             let (by_id, items, on_play) = (by_id.clone(), library.items.clone(), on_play.clone());
+            let scale = 1.0 - 0.25 * progress;
+            let zoomed_report = zoomed.clone();
+            let current_page = pager.current_page();
             HorizontalPager(
                 pager.clone(),
-                modifier = Modifier.fill_max_size(),
+                modifier = Modifier.fill_max_size().graphics_layer(translation_y = y, scale_x = scale, scale_y = scale),
                 page_spacing = 8.dp(),
                 key = Some(Rc::new({
                     let shown = shown.clone();
@@ -90,18 +135,30 @@ pub fn Viewer(
                         let bars = bars.clone();
                         Rc::new(move || bars.set(!bars.get())) as Rc<dyn Fn()>
                     };
+                    // (the page on screen says whether it is zoomed in)
+                    let on_zoom: Rc<dyn Fn(bool)> = {
+                        let z = zoomed_report.clone();
+                        let current = p == current_page;
+                        Rc::new(move |zoomed_in: bool| {
+                            if current && z.get() != zoomed_in {
+                                z.set(zoomed_in);
+                            }
+                        })
+                    };
                     match items[x].kind {
                         // (keyed by its change time: a photo overwritten by the editor loads again)
-                        MediaKind::Image => key(&(items[x].id, items[x].modified_ms), || PhotoPage(items[x].clone(), toggle)),
+                        MediaKind::Image => key(&(items[x].id, items[x].modified_ms), || PhotoPage(items[x].clone(), toggle, on_zoom)),
                         MediaKind::Video => VideoPage(items[x].clone(), toggle, on_play.clone()),
                     }
                 },
             );
-            if bars.get() {
+            // (the bars stay out of a drag down)
+            if bars.get() && !pulled {
                 let (close, info, current) = (on_close.clone(), info.clone(), current.clone());
                 TopBar(current, close, Rc::new(move || info.set(true)));
             }
             if bars.get()
+                && !pulled
                 && let Some(item) = current.clone()
             {
                 crate::ui::actions::ViewerBar(item, library.airlink.clone(), on_edit.clone(), modifier = Modifier.align(Alignment::BottomCenter));
@@ -159,8 +216,11 @@ fn TopBar(item: Option<MediaItem>, on_back: Rc<dyn Fn()>, on_info: Rc<dyn Fn()>)
 }
 
 #[kompozable]
-fn PhotoPage(item: MediaItem, on_tap: Rc<dyn Fn()>) {
+fn PhotoPage(item: MediaItem, on_tap: Rc<dyn Fn()>, on_zoom: Rc<dyn Fn(bool)>) {
     let zoom = remember_zoomable_state(zoom_spec = ZoomSpec(max_zoom_factor = 8.0));
+    // zoomed in or not (a drag down closes the viewer only when not)
+    let zoomed_in = zoom.zoom_fraction().is_some_and(|f| f > 0.01);
+    SideEffect(move || on_zoom(zoomed_in));
     let failed = remember(|| mutable_state_of(false));
     let located = zoom.clone();
     let failed_set = failed.clone();
