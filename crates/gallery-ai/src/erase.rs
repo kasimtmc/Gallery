@@ -24,8 +24,9 @@ const MAX_SIDE: u32 = 1024;
 const HOLE_SIDE: f32 = 200.0;
 
 /// The size the model runs at for a `w` × `h` region whose hole's longer side is `hole` px: its shape, scaled so
-/// the hole is HOLE_SIDE long but never bigger than it is (scaled up, LaMa's fill of a small hole goes blotchy),
-/// its longer side within MIN..=MAX, multiples of 8.
+/// the hole is HOLE_SIDE long but not scaled up past the region's own size (scaled up, LaMa's fill of a small hole
+/// went blotchy) — except a region under MIN_SIDE, brought up to it (LaMa's smallest comfortable size); its longer
+/// side within MIN..=MAX, multiples of 8.
 fn model_size(w: u32, h: u32, hole: u32) -> (u32, u32) {
     let long = w.max(h) as f32;
     let want = (long * HOLE_SIDE / hole.max(1) as f32).min(long);
@@ -336,6 +337,9 @@ fn paste(out: &mut RgbaImage, filled: &RgbaImage, hole: &GrayImage, wx: u32, wy:
 
 /// `img` with what `mask` covers (255) removed and filled.
 pub fn erase(models: &Models, img: &RgbaImage, mask: &GrayImage) -> Result<RgbaImage, Error> {
+    if mask.dimensions() != img.dimensions() {
+        return Err("the mask's size isn't the picture's".into());
+    }
     let Some(b0) = bounds(mask) else { return Ok(img.clone()) };
     let session = models.session(Model::Lama)?;
     let (w, h) = img.dimensions();

@@ -26,7 +26,9 @@ impl ThumbCache {
     }
 
     fn fail_path(&self, key: &str) -> PathBuf {
-        self.dir.join(format!("{key}.fail"))
+        // (".fail2": videos the system can't read got a second way, mpv's, on 2026-12-07; the earlier marks
+        // are not read, so those are tried again)
+        self.dir.join(format!("{key}.fail2"))
     }
 
     /// The thumbnail's file if it is made (and marks it used now).

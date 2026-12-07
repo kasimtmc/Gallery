@@ -3,6 +3,7 @@
 | What | Target | Measured | Where |
 |---|---|---|---|
 | Debug APK | — | 51.8 MB (libgallery.so 22.6 MB, dex 12.8 MB) | 2026-12-06, arm64 only |
+| Debug APK, with mpv and ONNX Runtime | — | 111 MB of files, stored (libonnxruntime.so 36.3 MB, libgallery.so 28.6 MB, libavcodec.so 12.5 MB, dex 11.0 MB, libmpv.so 8.8 MB); the file 163 MB (Gradle's incremental packaging leaves gaps) | 2026-12-07, arm64 only, models not in it |
 | First grid with 20 000 items | ≤ 1 s | not yet measured | Xiaomi 14 Ultra (install via USB blocked) |
 | Frames over 8.3 ms while scrolling | < 1 % | not yet measured | Xiaomi 14 Ultra |
 

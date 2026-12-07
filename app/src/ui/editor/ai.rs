@@ -138,6 +138,9 @@ pub fn AiTools(history: MutableState<History>, bases: MutableState<Bases>, ai: M
                         },
                     );
                     let has = st.mask.is_some() && !st.busy;
+                    // (undo can change the picture under a selection: its size then differs)
+                    let old = string_resource(Res::string::ai_selection_old());
+                    let old2 = old.clone();
                     let (sc1, sc2, h1, h2, b1, b2, a1, a2, a3) =
                         (scope.clone(), scope.clone(), history.clone(), history.clone(), bases.clone(), bases.clone(), ai.clone(), ai.clone(), ai.clone());
                     Row(
@@ -147,18 +150,30 @@ pub fn AiTools(history: MutableState<History>, bases: MutableState<Bases>, ai: M
                                 (sc1.clone(), sc2.clone(), h1.clone(), h2.clone(), b1.clone(), b2.clone(), a1.clone(), a2.clone(), a3.clone());
                             Button(
                                 enabled = has,
-                                on_click = move || run(&sc1, &h1, &b1, &a1, |_, base, st| {
-                                    let mask = st.mask.clone().ok_or("no selection")?;
-                                    Ok(background::cut_out(&base, &mask))
-                                }),
+                                on_click = move || {
+                                    let old = old.clone();
+                                    run(&sc1, &h1, &b1, &a1, move |_, base, st| {
+                                        let mask = st.mask.clone().ok_or("no selection")?;
+                                        if mask.dimensions() != base.dimensions() {
+                                            return Err(old.into());
+                                        }
+                                        Ok(background::cut_out(&base, &mask))
+                                    })
+                                },
                                 content = || Text(string_resource(Res::string::ai_cut())),
                             );
                             Button(
                                 enabled = has,
-                                on_click = move || run(&sc2, &h2, &b2, &a2, |m, base, st| {
-                                    let mask = st.mask.clone().ok_or("no selection")?;
-                                    erase::erase(m, &base, &mask)
-                                }),
+                                on_click = move || {
+                                    let old = old2.clone();
+                                    run(&sc2, &h2, &b2, &a2, move |m, base, st| {
+                                        let mask = st.mask.clone().ok_or("no selection")?;
+                                        if mask.dimensions() != base.dimensions() {
+                                            return Err(old.into());
+                                        }
+                                        erase::erase(m, &base, &mask)
+                                    })
+                                },
                                 content = || Text(string_resource(Res::string::ai_erase())),
                             );
                             TextButton(

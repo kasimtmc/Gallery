@@ -7,8 +7,8 @@ use plyg_mpv::{Mpv, MpvError};
 use std::sync::{Arc, Mutex};
 
 /// mpv's options for Gallery (Plan 2's Global Constraints).
-fn options() -> Vec<(&'static str, &'static str)> {
-    let mut o = vec![
+fn options() -> Vec<(&'static str, String)> {
+    let mut o: Vec<(&'static str, &'static str)> = vec![
         ("keep-open", "yes"),
         ("idle", "once"),
         ("input-default-bindings", "no"),
@@ -31,6 +31,19 @@ fn options() -> Vec<(&'static str, &'static str)> {
         // The desktop's development run: sound and state, no picture (the desktop version shows it in the window).
         o.push(("vo", "null"));
     }
+    let mut o: Vec<(&'static str, String)> = o.into_iter().map(|(k, v)| (k, v.to_string())).collect();
+    // Subtitles' fonts: the files' own, else Roboto (a style's font that isn't there falls back to it: without
+    // this, Android's mpv drew Turkish letters from another font).
+    if let Some(dir) = crate::platform::subtitle_fonts() {
+        let dir = dir.to_string_lossy().to_string();
+        o.extend([
+            ("sub-font-provider", "none".to_string()),
+            ("sub-fonts-dir", dir.clone()),
+            ("osd-fonts-dir", dir),
+            ("sub-font", "Roboto".to_string()),
+            ("osd-font", "Roboto".to_string()),
+        ]);
+    }
     o
 }
 
@@ -44,7 +57,9 @@ impl Player {
         crate::platform::prepare_video();
         let state = mutable_state_of(PlayerState::default());
         let (shared, out) = (Arc::new(Mutex::new(PlayerState::default())), state.clone());
-        let mpv = Mpv::new(&options(), move |event| {
+        let options = options();
+        let options: Vec<(&str, &str)> = options.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        let mpv = Mpv::new(&options, move |event| {
             if let plyg_mpv::Event::Log { prefix, level, text } = &event {
                 crate::platform::log(&format!("mpv [{prefix}] {level}: {text}"));
                 return;
@@ -70,6 +85,10 @@ impl Player {
         let _ = self.mpv.command(&["stop"]);
     }
 
+    pub fn pause(&self) {
+        let _ = self.mpv.set_property("pause", "yes");
+    }
+
     pub fn toggle_pause(&self) {
         let s = self.state.get();
         if s.ended {
@@ -86,6 +105,11 @@ impl Player {
 
     pub fn seek_by(&self, ms: i64) {
         let _ = self.mpv.command(&["seek", &format!("{:.3}", ms as f64 / 1000.0), "relative"]);
+    }
+
+    /// The picture zoomed by `factor` (1: fitted; mpv's `video-zoom` is its log2).
+    pub fn set_zoom(&self, factor: f32) {
+        let _ = self.mpv.set_property("video-zoom", &format!("{:.3}", factor.max(1.0).log2()));
     }
 
     pub fn set_speed(&self, speed: f32) {
@@ -135,3 +159,59 @@ impl Player {
         let _ = self.mpv.set_property("android-surface-size", &format!("{}x{}", size.0, size.1));
     }
 }
+
+/// A video's frame as a JPEG thumbnail (its longer side `size` px) at `out`, by an mpv of its own (`vo=image`): for
+/// the videos the system's thumbnailer can't read (AVI, WMV…). A frame a tenth in (a title's black first frame
+/// skipped); false if it couldn't (no video track, not readable, 15 s gone).
+pub fn video_thumbnail(path: &str, size: u32, out: &std::path::Path) -> bool {
+    let Some(parent) = out.parent() else { return false };
+    let dir = parent.join(format!(".frame-{}-{}", std::process::id(), next_number()));
+    if std::fs::create_dir_all(&dir).is_err() {
+        return false;
+    }
+    let dir_text = dir.to_string_lossy().to_string();
+    let scale = format!("scale=w={size}:h={size}:force_original_aspect_ratio=decrease");
+    let options = [
+        ("vo", "image"),
+        ("vo-image-format", "jpg"),
+        ("vo-image-jpeg-quality", "85"),
+        ("vo-image-outdir", dir_text.as_str()),
+        ("frames", "1"),
+        ("start", "10%"),
+        ("hr-seek", "no"),
+        ("audio", "no"),
+        ("sub", "no"),
+        ("hwdec", "no"),
+        ("vf", scale.as_str()),
+        ("idle", "no"),
+        ("input-default-bindings", "no"),
+        ("osc", "no"),
+        ("ytdl", "no"),
+    ];
+    let (tx, rx) = std::sync::mpsc::channel();
+    let Ok(mpv) = Mpv::new(&options, move |event| {
+        if matches!(event, plyg_mpv::Event::EndFile { .. } | plyg_mpv::Event::Shutdown) {
+            let _ = tx.send(());
+        }
+    }) else {
+        let _ = std::fs::remove_dir_all(&dir);
+        return false;
+    };
+    let _ = mpv.command(&["loadfile", path]);
+    let _ = rx.recv_timeout(std::time::Duration::from_secs(15));
+    drop(mpv);
+    let frame = std::fs::read_dir(&dir)
+        .ok()
+        .and_then(|mut d| d.find_map(|e| e.ok().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "jpg"))));
+    let ok = frame.is_some_and(|f| std::fs::rename(&f, out).is_ok());
+    let _ = std::fs::remove_dir_all(&dir);
+    ok
+}
+
+/// A number different on each call (a folder's name per thumbnail).
+fn next_number() -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static N: AtomicU64 = AtomicU64::new(0);
+    N.fetch_add(1, Ordering::Relaxed)
+}
+

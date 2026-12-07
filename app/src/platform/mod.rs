@@ -70,6 +70,23 @@ pub fn prepare_video() {
     android::prepare_video();
 }
 
+/// A folder of fonts for subtitles (libass), or none: on Android the system's Roboto copied once into the cache
+/// (Latin with Turkish, Greek, Cyrillic), since mpv there has no font lookup of its own that finds them.
+pub fn subtitle_fonts() -> Option<PathBuf> {
+    if !cfg!(target_os = "android") {
+        return None;
+    }
+    let dir = bridge().cache_dir().join("fonts");
+    let font = dir.join("Roboto-Regular.ttf");
+    if !font.exists() {
+        std::fs::create_dir_all(&dir).ok()?;
+        let tmp = dir.join("Roboto-Regular.ttf.part");
+        std::fs::copy("/system/fonts/Roboto-Regular.ttf", &tmp).ok()?;
+        std::fs::rename(&tmp, &font).ok()?;
+    }
+    Some(dir)
+}
+
 pub fn bridge() -> &'static dyn Bridge {
     #[cfg(target_os = "android")]
     return android::bridge();

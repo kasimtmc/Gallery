@@ -89,7 +89,10 @@ fn load(item: &MediaItem, size: u32) -> ThumbState {
         return ThumbState::Failed;
     }
     let path = c.path_for(&key);
-    if bridge().thumbnail(item, size, &path) {
+    // (a video the system can't read — AVI, WMV… — gets a frame from mpv)
+    if bridge().thumbnail(item, size, &path)
+        || (item.kind == gallery_index::MediaKind::Video && crate::player::video_thumbnail(&item.path, size, &path))
+    {
         ThumbState::Ready(path)
     } else {
         c.mark_failed(&key);
@@ -99,7 +102,19 @@ fn load(item: &MediaItem, size: u32) -> ThumbState {
 
 /// Keeps the cache within its cap (once, at start, on a worker).
 pub fn trim_cache() {
-    std::thread::spawn(|| cache().evict_to_cap());
+    std::thread::spawn(|| {
+        // what a killed run left: half-made video frames' folders, the failure marks of before (".fail")
+        let dir = bridge().cache_dir().join("thumbs");
+        for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let (path, name) = (entry.path(), entry.file_name().to_string_lossy().to_string());
+            if name.starts_with(".frame-") {
+                let _ = std::fs::remove_dir_all(&path);
+            } else if name.ends_with(".fail") {
+                let _ = std::fs::remove_file(&path);
+            }
+        }
+        cache().evict_to_cap()
+    });
 }
 
 #[kompozable]

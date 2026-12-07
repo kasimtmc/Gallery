@@ -52,10 +52,21 @@ pub fn Root() {
     // A photo another app opened that isn't in the library.
     let opened_file = remember(|| mutable_state_of(None::<std::path::PathBuf>));
     DisposableEffect((), || {
-        platform::set_on_open(move |request| match request {
-            OpenRequest::Media(id) => viewing.set(Some((Arc::from(vec![id]), 0))),
-            OpenRequest::File { path, .. } => opened_file.set(Some(path)),
-            OpenRequest::Video { source, title } => playing.set(Some((source, title))),
+        // (another app's open comes to the front: a player or an editor open over the rest closes, else the new
+        // screen would be under it, and back would close it first)
+        platform::set_on_open(move |request| {
+            editing.set(None);
+            match request {
+                OpenRequest::Media(id) => {
+                    playing.set(None);
+                    viewing.set(Some((Arc::from(vec![id]), 0)))
+                }
+                OpenRequest::File { path, .. } => {
+                    playing.set(None);
+                    opened_file.set(Some(path))
+                }
+                OpenRequest::Video { source, title } => playing.set(Some((source, title))),
+            }
         });
         on_dispose(|| {})
     });
@@ -130,10 +141,11 @@ pub fn Root() {
         Over(Rc::new(move || {
             let close = close.clone();
             // (the editor and the player are always dark, whatever the system's theme)
-            MaterialTheme(color_scheme = dark_color_scheme(), content = || PlayerScreen(source.clone(), title.clone(), Rc::new({
+            // (keyed by the video: another one gets a player of its own, its zoom, loop and volume fresh)
+            key(&source, || MaterialTheme(color_scheme = dark_color_scheme(), content = || PlayerScreen(source.clone(), title.clone(), Rc::new({
                 let close = close.clone();
                 move || close.set(None)
-            })));
+            }))));
         }));
     }
     if let Some(item) = editing.get() {

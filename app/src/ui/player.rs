@@ -1,6 +1,6 @@
 //! The video player's screen: the picture (mpv's own surface, under the UI), the controls over it, the gestures.
 //! A tap shows or hides the controls (they hide after 3 s of playing); double tap on the left or right seeks
-//! 10 s; a horizontal drag seeks; a vertical drag on the left changes the brightness, on the right the volume.
+//! 10 s; two fingers zoom the picture (1× to 4×); a horizontal drag seeks; a vertical drag on the left changes the brightness, on the right the volume.
 //! Turned as the phone is held (its sensor, whatever the app's lock); full screen by its button (the system bars
 //! hidden); picture-in-picture
 //! by its button or by itself when the user leaves while it plays, with a play/pause action and no controls there.
@@ -74,6 +74,10 @@ pub fn PlayerScreen(source: String, title: String, on_close: Rc<dyn Fn()>) {
             }
         })
     });
+    // The app stopped (picture-in-picture's window swept away, the app left while paused, the screen off): it pauses
+    // (entering picture-in-picture only pauses the activity: it plays on there).
+    let stopped = player.clone();
+    LifecycleEventEffect(LifecycleEvent::OnStop, on_event = move || stopped.pause());
     let state = player.state.get();
     let controls = remember(|| mutable_state_of(true));
     let tracks_open = remember(|| mutable_state_of(false));
@@ -173,6 +177,14 @@ pub fn PlayerScreen(source: String, title: String, on_close: Rc<dyn Fn()>) {
             }
         }
     };
+    // Two fingers zoom (one finger is left to the drags).
+    let zoom = remember(|| mutable_state_of(1.0f32));
+    let (z, zp) = (zoom.clone(), player.clone());
+    let pinch = remember_transformable_state(move |_, factor, _, _| {
+        let to = (z.get() * factor).clamp(1.0, 4.0);
+        z.set(to);
+        zp.set_zoom(to);
+    });
     let resized = size.clone();
     let mut window = Modifier
         .fill_max_size()
@@ -187,6 +199,7 @@ pub fn PlayerScreen(source: String, title: String, on_close: Rc<dyn Fn()>) {
     Box(
         modifier = window
             .on_size_changed(move |s: IntSize| resized.set((s.width as f32, s.height as f32)))
+            .transformable_with_can_pan(pinch, |_| false)
             .pointer_input((source.clone(), 0), taps)
             .pointer_input((source.clone(), 1), drags),
         content = move || {

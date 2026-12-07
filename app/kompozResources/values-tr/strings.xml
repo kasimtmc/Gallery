@@ -135,4 +135,5 @@
     <string name="ai_working">Çalışıyor…</string>
     <string name="ai_no_models">Yapay zekâ modelleri bu cihazda henüz yok</string>
     <string name="ai_failed">Olmadı: %1$s</string>
+    <string name="ai_selection_old">seçim geri almadan önceki resmin, yeniden seç</string>
 </resources>

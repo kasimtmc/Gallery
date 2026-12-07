@@ -281,3 +281,12 @@ fn erase_on_a_plain_ground_leaves_no_patch() {
     // (without the tone matching: 1.4 here, a visible patch on the phone's illustration)
     assert!(worst < 1.0, "worst block {worst}");
 }
+
+/// A mask of another size (a selection made before an undo changed the picture) is an error, not a panic.
+#[test]
+fn erase_with_a_mask_of_another_size_is_an_error() {
+    let Some(m) = models() else { return };
+    let img = RgbaImage::from_pixel(400, 300, Rgba([200, 200, 200, 255]));
+    let mask = GrayImage::from_pixel(300, 200, Luma([255]));
+    assert!(erase::erase(&m, &img, &mask).is_err());
+}
