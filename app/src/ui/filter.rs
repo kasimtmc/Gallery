@@ -1,4 +1,4 @@
-//! Which items a grid shows: all, an album's, the favorites, the videos, the trash.
+//! Which items a grid shows: all, an album's, the favorites, the videos, the trash, a memory's days.
 
 use gallery_index::{MediaItem, MediaKind};
 
@@ -9,6 +9,8 @@ pub enum Filter {
     Favorites,
     Videos,
     Trash,
+    /// Taken from (ms, inclusive) until (ms, exclusive): a memory's days.
+    Between(i64, i64),
 }
 
 impl Filter {
@@ -20,6 +22,7 @@ impl Filter {
             Filter::Album(bucket) => item.bucket_id == bucket,
             Filter::Favorites => item.favorite,
             Filter::Videos => item.kind == MediaKind::Video,
+            Filter::Between(from, until) => (from..until).contains(&item.sort_time_ms()),
         }
     }
 }

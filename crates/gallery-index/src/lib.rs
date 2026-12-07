@@ -8,6 +8,7 @@ pub mod thumbs;
 pub mod viewer;
 pub mod airlink;
 pub mod exif;
+pub mod memories;
 pub mod model;
 pub mod places;
 

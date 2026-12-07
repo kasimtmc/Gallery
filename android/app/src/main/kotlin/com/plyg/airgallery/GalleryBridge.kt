@@ -116,6 +116,21 @@ object GalleryBridge {
         activity.runOnUiThread { activity.requestPermissions(arrayOf(Manifest.permission.ACCESS_MEDIA_LOCATION), 2) }
     }
 
+    /** A video's place as its container says it ("+41.0123+028.9876/"): "lat,lon", or empty. */
+    fun videoLocation(path: ByteArray): ByteArray {
+        val r = android.media.MediaMetadataRetriever()
+        return try {
+            r.setDataSource(String(path))
+            val loc = r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_LOCATION) ?: return ByteArray(0)
+            val m = Regex("([+-]\\d+(?:\\.\\d+)?)([+-]\\d+(?:\\.\\d+)?)").find(loc) ?: return ByteArray(0)
+            "${m.groupValues[1]},${m.groupValues[2]}".toByteArray()
+        } catch (e: Exception) {
+            ByteArray(0)
+        } finally {
+            r.release()
+        }
+    }
+
     /** Whether photos' places can be read. */
     fun hasLocation(): Boolean =
         activity.checkSelfPermission(Manifest.permission.ACCESS_MEDIA_LOCATION) == PackageManager.PERMISSION_GRANTED
@@ -722,6 +737,9 @@ object GalleryBridge {
 
     /** The app's cache folder (the thumbnails' cache goes in it). */
     fun cacheDir(): ByteArray = activity.cacheDir.absolutePath.toByteArray()
+
+    /** The app's own lasting files (what the user chose: pinned albums). */
+    fun filesDir(): ByteArray = activity.filesDir.absolutePath.toByteArray()
 
     @JvmStatic private external fun nativeInit(bridge: GalleryBridge)
     @JvmStatic private external fun nativeMediaChanged()

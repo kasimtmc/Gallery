@@ -130,4 +130,7 @@ impl Bridge for Desktop {
     fn cache_dir(&self) -> PathBuf {
         std::env::temp_dir().join("gallery-dev-cache")
     }
+    fn data_dir(&self) -> PathBuf {
+        std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(std::env::temp_dir).join(".local/share/gallery")
+    }
 }

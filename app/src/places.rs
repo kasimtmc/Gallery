@@ -1,4 +1,4 @@
-//! Where the photos were taken: each photo's EXIF GPS read once in the background (Android shows it only with
+//! Where the photos and videos were taken: each photo's EXIF GPS (a video's container's place) read once in the background (Android shows it only with
 //! ACCESS_MEDIA_LOCATION), named on the device (gallery-index's places, GeoNames), kept on disk
 //! (`places.tsv`: id, change time, country, division) and in memory. The UI asks for a place by item, or the most
 //! common one of a day's items.
@@ -89,7 +89,7 @@ fn work(index: &'static Index) {
         if !bridge().has_location() {
             continue;
         }
-        let mut todo: Vec<&MediaItem> = items.iter().filter(|i| !i.trashed && i.kind == MediaKind::Image).collect();
+        let mut todo: Vec<&MediaItem> = items.iter().filter(|i| !i.trashed).collect();
         todo.sort_by_key(|i| std::cmp::Reverse(i.sort_time_ms()));
         let (mut found, mut changed) = (0, false);
         for item in todo {
@@ -100,9 +100,13 @@ fn work(index: &'static Index) {
             if known {
                 continue;
             }
-            let place = gallery_index::read_exif(std::path::Path::new(&item.path))
-                .and_then(|e| e.gps)
-                .and_then(|(lat, lon)| place_at(lat, lon));
+            // a photo's EXIF; a video's container (©xyz, as the platform reads it)
+            let gps = if item.kind == MediaKind::Video {
+                bridge().video_location(&item.path)
+            } else {
+                gallery_index::read_exif(std::path::Path::new(&item.path)).and_then(|e| e.gps)
+            };
+            let place = gps.and_then(|(lat, lon)| place_at(lat, lon));
             index.known.lock().unwrap().insert(item.id, (item.modified_ms, place));
             changed = true;
             found += 1;

@@ -240,6 +240,15 @@ impl Bridge for Android {
         self.call(c"exportProgress", c"()F", |env, obj, m| env.call_float(obj, m, &[])).unwrap_or(0.0)
     }
 
+    fn video_location(&self, path: &str) -> Option<(f64, f64)> {
+        let text = self.call(c"videoLocation", c"([B)[B", |env, obj, m| {
+            let p = env.new_bytes(path.as_bytes())?;
+            env.utf8(env.call_object(obj, m, &[jvalue::from(p.object())])?.object())
+        })?;
+        let (a, b) = text.split_once(',')?;
+        Some((a.parse().ok()?, b.parse().ok()?))
+    }
+
     fn has_location(&self) -> bool {
         self.call(c"hasLocation", c"()Z", |env, obj, m| Some(env.call_boolean(obj, m, &[]))).unwrap_or(false)
     }
@@ -267,6 +276,12 @@ impl Bridge for Android {
         self.call(c"modelsDir", c"()[B", |env, obj, m| env.utf8(env.call_object(obj, m, &[])?.object()))
             .map(PathBuf::from)
             .unwrap_or_else(std::env::temp_dir)
+    }
+
+    fn data_dir(&self) -> PathBuf {
+        self.call(c"filesDir", c"()[B", |env, obj, m| env.utf8(env.call_object(obj, m, &[])?.object()))
+            .map(PathBuf::from)
+            .unwrap_or_else(|| self.cache_dir().join("data"))
     }
 
     fn cache_dir(&self) -> PathBuf {

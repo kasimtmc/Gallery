@@ -28,6 +28,10 @@ pub trait Bridge: Send + Sync {
     /// Writes the item's thumbnail (`size` pixels on its longer side, JPEG) to `out`; false if it can't be read.
     fn thumbnail(&self, item: &MediaItem, size: u32, out: &Path) -> bool;
     fn cache_dir(&self) -> PathBuf;
+    /// The app's lasting files (not a cache: what the user chose).
+    fn data_dir(&self) -> PathBuf {
+        self.cache_dir().join("data")
+    }
     /// Where the AI models are.
     fn models_dir(&self) -> PathBuf;
     /// Downloads `url` to `to` (going on from what `to` holds), on the caller's thread: true once it is all there.
@@ -72,6 +76,10 @@ pub trait Bridge: Send + Sync {
     /// How far the running export is, 0..1.
     fn export_progress(&self) -> f32 {
         0.0
+    }
+    /// A video's place (latitude, longitude) as its container says, if it says.
+    fn video_location(&self, _path: &str) -> Option<(f64, f64)> {
+        None
     }
     /// Whether photos' places (their GPS) can be read.
     fn has_location(&self) -> bool {

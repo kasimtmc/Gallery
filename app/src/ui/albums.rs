@@ -4,6 +4,7 @@ use crate::Res;
 use crate::state::Library;
 use crate::thumbs::{ThumbState, remember_thumbnail};
 use crate::ui::filter::Filter;
+use gallery_index::memories::{MemoryKind, memories};
 use gallery_index::{Album, albums};
 use kompoz::prelude::*;
 use std::rc::Rc;
@@ -68,6 +69,14 @@ pub fn AlbumsScreen(library: Library, on_album: OnAlbum) {
     cards.push(Card { filter: Filter::Videos, title: vid, icon: Icons::Filled::Videocam(), cover: c, count: n });
     let (c, n) = newest(&|i| i.favorite);
     cards.push(Card { filter: Filter::Favorites, title: fav, icon: Icons::Filled::Favorite(), cover: c, count: n });
+    // the pinned albums, as cards too (a long press unpins)
+    for b in crate::pins::pinned() {
+        if let Some(a) = list.iter().find(|a| a.bucket_id == b) {
+            let name = if is_airlink(a, &library) { airlink.clone() } else { a.name.clone() };
+            let (c, n) = newest(&|i| i.bucket_id == b);
+            cards.push(Card { filter: Filter::Album(b), title: name, icon: Icons::Filled::PushPin(), cover: c, count: n });
+        }
+    }
     let shortcut_buckets: Vec<i64> = cards.iter().filter_map(|c| if let Filter::Album(b) = c.filter { Some(b) } else { None }).collect();
     // the other folders (AirLink's received under its own name)
     let others: Vec<(Album, String)> = list
@@ -76,6 +85,10 @@ pub fn AlbumsScreen(library: Library, on_album: OnAlbum) {
         .map(|a| (a.clone(), if is_airlink(a, &library) { airlink.clone() } else { a.name.clone() }))
         .collect();
     let trashed = items.iter().filter(|i| i.trashed).count();
+    // the memories: this day in the years before, the trips (named as places come in)
+    let today = chrono::Local::now().date_naive();
+    let memories: Rc<Vec<MemoryTile>> =
+        remember_keyed((Arc::as_ptr(&items) as *const u8 as usize, crate::places::version(), today), || Rc::new(memory_tiles(&items, today)));
     LazyColumn(
         modifier = Modifier.fill_max_size(),
         content_padding = PaddingValues::new(0.dp(), 0.dp(), 0.dp(), 112.dp()),
@@ -108,6 +121,36 @@ pub fn AlbumsScreen(library: Library, on_album: OnAlbum) {
                     );
                 });
             }
+            if !memories.is_empty() {
+                this.item(content = || SectionTitle(string_resource(Res::string::memories())));
+                let (memories, on) = (memories.clone(), on_album.clone());
+                this.item(content = move || {
+                    let (memories, on) = (memories.clone(), on.clone());
+                    LazyRow(
+                        content_padding = PaddingValues::new(16.dp(), 0.dp(), 16.dp(), 0.dp()),
+                        horizontal_arrangement = Arrangement::spaced_by(12.dp()),
+                        content = move |row: &mut LazyListScope| {
+                            for m in memories.as_ref().clone() {
+                                let on = on.clone();
+                                row.item(content = move || {
+                                    let (m, on) = (m.clone(), on.clone());
+                                    let title = match &m.kind {
+                                        MemoryKind::OnThisDay { years } => plural_string_resource_formatted(Res::plurals::years_ago(), *years, &[years]),
+                                        MemoryKind::Trip { place, .. } => place.clone(),
+                                    };
+                                    Box(
+                                        modifier = Modifier.width(150.dp()),
+                                        content = move || {
+                                            let (on, title, filter) = (on.clone(), title.clone(), m.filter);
+                                            AlbumTile(m.cover.clone(), title.clone(), m.count as i32, Rc::new(move || on(filter, title.clone())));
+                                        },
+                                    );
+                                });
+                            }
+                        },
+                    );
+                });
+            }
             if !others.is_empty() {
                 this.item(content = || SectionTitle(string_resource(Res::string::tab_albums())));
                 let (others, library, on) = (others.clone(), library.clone(), on_album.clone());
@@ -126,7 +169,14 @@ pub fn AlbumsScreen(library: Library, on_album: OnAlbum) {
                                         modifier = Modifier.width(150.dp()),
                                         content = move || {
                                             let (on, title) = (on.clone(), title.clone());
-                                            AlbumTile(item.clone(), title.clone(), album.count as i32, Rc::new(move || on(Filter::Album(bucket), title.clone())));
+                                            // (a long press pins it: it moves up among the cards)
+                                            AlbumTile(
+                                                item.clone(),
+                                                title.clone(),
+                                                album.count as i32,
+                                                Rc::new(move || on(Filter::Album(bucket), title.clone())),
+                                                on_long_click = Some(Rc::new(move || crate::pins::toggle(bucket)) as Rc<dyn Fn()>),
+                                            );
                                         },
                                     );
                                 });
@@ -143,6 +193,56 @@ pub fn AlbumsScreen(library: Library, on_album: OnAlbum) {
             });
         },
     );
+}
+
+/// A memory as the albums show it: its cover, what it is, how many it holds, the grid it opens.
+#[derive(Clone)]
+struct MemoryTile {
+    cover: gallery_index::MediaItem,
+    kind: MemoryKind,
+    count: usize,
+    filter: Filter,
+}
+
+/// The library's memories as of `today`, each opening its days (a trip: from its first day to its last).
+fn memory_tiles(items: &[gallery_index::MediaItem], today: chrono::NaiveDate) -> Vec<MemoryTile> {
+    let tz = chrono::Local;
+    let start = |d: chrono::NaiveDate| {
+        d.and_hms_opt(0, 0, 0).and_then(|t| t.and_local_timezone(tz).earliest()).map_or(0, |t| t.timestamp_millis())
+    };
+    // (abroad a trip is the country's, at home the division's: Malta's towns make one trip)
+    let mut countries: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for i in items.iter().filter(|i| !i.trashed) {
+        if let Some(p) = crate::places::place_of(i.id) {
+            *countries.entry(p.country).or_default() += 1;
+        }
+    }
+    let home = countries.into_iter().max_by_key(|(_, n)| *n).map(|(c, _)| c);
+    let place = |i: &gallery_index::MediaItem| {
+        crate::places::place_of(i.id).map(|p| {
+            if home.as_ref() == Some(&p.country) {
+                crate::places::label(&p)
+            } else {
+                crate::places::label(&gallery_index::places::Place { country: p.country, division: None })
+            }
+        })
+    };
+    memories(items, today, &tz, &place)
+        .into_iter()
+        .filter_map(|m| {
+            let first = *m.items.first()?;
+            let (from, to) = match &m.kind {
+                MemoryKind::OnThisDay { .. } => {
+                    let d = chrono::DateTime::from_timestamp_millis(items[first].sort_time_ms())?.with_timezone(&tz).date_naive();
+                    (d, d)
+                }
+                MemoryKind::Trip { from, to, .. } => (*from, *to),
+            };
+            let filter = Filter::Between(start(from), start(to.succ_opt()?));
+            let count = items.iter().filter(|i| filter.keeps(i)).count();
+            Some(MemoryTile { cover: items[first].clone(), kind: m.kind, count, filter })
+        })
+        .collect()
 }
 
 #[kompozable]
@@ -164,7 +264,16 @@ fn ShortcutCard(card: Card, on_album: OnAlbum) {
             .fill_max_width()
             .clip(RoundedCornerShape(18.dp()))
             .background(colors.surface_container_high)
-            .clickable(on_click = move || on_album(filter, title.clone()))
+            .combined_clickable(
+                on_long_click = if let Filter::Album(b) = filter
+                    && crate::pins::pinned().contains(&b)
+                {
+                    Some(Rc::new(move || crate::pins::toggle(b)) as Rc<dyn Fn()>)
+                } else {
+                    None
+                },
+                on_click = move || on_album(filter, title.clone()),
+            )
             .padding(10.dp()),
         vertical_alignment = Alignment::CenterVertically,
         content = move || {
@@ -244,10 +353,10 @@ fn Cover(item: gallery_index::MediaItem, size: u32) {
 }
 
 #[kompozable]
-fn AlbumTile(cover: gallery_index::MediaItem, name: String, count: i32, on_click: Rc<dyn Fn()>) {
+fn AlbumTile(cover: gallery_index::MediaItem, name: String, count: i32, on_click: Rc<dyn Fn()>, #[default(None)] on_long_click: Option<Rc<dyn Fn()>>) {
     let thumb = remember_thumbnail(cover, 512);
     Column(
-        modifier = Modifier.clickable(on_click = move || on_click()),
+        modifier = Modifier.combined_clickable(on_long_click = on_long_click, on_click = move || on_click()),
         content = move || {
             Box(
                 modifier = Modifier

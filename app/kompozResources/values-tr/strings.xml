@@ -184,4 +184,9 @@
     <string name="style_rain_princess">Yağmur prensesi</string>
     <string name="style_udnie">Udnie</string>
     <string name="style_pointilism">Puantilizm</string>
+    <string name="memories">Anılar</string>
+    <plurals name="years_ago">
+        <item quantity="one">%1$d yıl önce</item>
+        <item quantity="other">%1$d yıl önce</item>
+    </plurals>
 </resources>
