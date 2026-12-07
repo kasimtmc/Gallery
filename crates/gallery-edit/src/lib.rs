@@ -9,6 +9,7 @@ mod geometry;
 mod history;
 pub mod collage;
 pub mod layers;
+pub mod markup;
 mod stack;
 pub mod video;
 pub mod watermark;

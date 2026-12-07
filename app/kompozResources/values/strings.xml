@@ -298,4 +298,18 @@
     <string name="collage_blurred">A photo, blurred</string>
     <string name="collage_pick">Choose a photo</string>
     <string name="collage_free_hint">Tap a photo to bring it to the front; drag, pinch and turn it</string>
+    <string name="tab_markup">Draw</string>
+    <string name="pen_pen">Pen</string>
+    <string name="pen_marker">Highlighter</string>
+    <string name="pen_neon">Neon</string>
+    <string name="pen_mosaic">Mosaic</string>
+    <string name="pen_blur">Blur</string>
+    <string name="pen_eraser">Eraser</string>
+    <string name="shape_free">Free</string>
+    <string name="shape_line">Line</string>
+    <string name="shape_arrow">Arrow</string>
+    <string name="shape_rect">Box</string>
+    <string name="shape_ellipse">Ellipse</string>
+    <string name="markup_width">Size</string>
+    <string name="markup_opacity">Opacity</string>
 </resources>

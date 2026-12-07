@@ -118,6 +118,8 @@ pub struct EditStack {
     /// Photos, stickers and texts laid over the picture, the first lowest (drawn by the app: `render` leaves
     /// them out).
     pub layers: Vec<crate::layers::Layer>,
+    /// What is drawn over the picture and its layers, the first lowest (by the app too).
+    pub strokes: Vec<crate::markup::Stroke>,
     /// The frame or caption drawn over the picture and its layers (by the app too).
     pub watermark: Option<crate::Watermark>,
 }
@@ -134,6 +136,7 @@ impl Default for EditStack {
             filter: None,
             filter_strength: 1.0,
             layers: Vec::new(),
+            strokes: Vec::new(),
             watermark: None,
         }
     }
@@ -149,6 +152,7 @@ impl EditStack {
             && self.adjust.is_identity()
             && (self.filter.is_none() || self.filter_strength == 0.0)
             && self.layers.is_empty()
+            && self.strokes.is_empty()
             && self.watermark.is_none()
     }
 

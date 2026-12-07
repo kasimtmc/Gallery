@@ -63,7 +63,7 @@ pub const PREVIEW_LAYER_SIDE: u32 = 1600;
 
 /// The picture with its layers and watermark, fitted in the space it is given.
 #[kompozable]
-pub fn PicturePreview(img: Arc<RgbaImage>, wm: Option<Watermark>, layers: Vec<Layer>, ctx: Ctx) {
+pub fn PicturePreview(img: Arc<RgbaImage>, wm: Option<Watermark>, layers: Vec<Layer>, strokes: Vec<gallery_edit::markup::Stroke>, ctx: Ctx) {
     let scene = remember_keyed(Arc::as_ptr(&img) as usize, || Scene::of(&img));
     let Some(scene) = scene else { return };
     let lines = wm.as_ref().map(|w| ctx.lines(&w.settings)).unwrap_or_default();
@@ -72,7 +72,7 @@ pub fn PicturePreview(img: Arc<RgbaImage>, wm: Option<Watermark>, layers: Vec<La
         Modifier.fill_max_size().padding(16.dp()),
         on_draw = move |scope: &mut DrawScope| {
             let images = |p: &str| crate::layers::bitmap(p, PREVIEW_LAYER_SIDE);
-            picture_fitted(scope, &ctx.measurer, &ctx.fonts, &scene, &lines, wm.as_ref(), &layers, &images)
+            picture_fitted(scope, &ctx.measurer, &ctx.fonts, &scene, &lines, wm.as_ref(), &layers, &strokes, &images)
         },
     );
 }
@@ -195,7 +195,7 @@ fn Sample(small: Option<Scene>, n: u16, settings: Settings, on: bool, ctx: Ctx, 
                 let (ctx, lines, wm) = (ctx.clone(), lines.clone(), wm.clone());
                 Canvas(
                     Modifier.fill_max_size().padding(3.dp()),
-                    on_draw = move |scope: &mut DrawScope| picture_fitted(scope, &ctx.measurer, &ctx.fonts, &scene, &lines, Some(&wm), &[], &|_: &str| None),
+                    on_draw = move |scope: &mut DrawScope| picture_fitted(scope, &ctx.measurer, &ctx.fonts, &scene, &lines, Some(&wm), &[], &[], &|_: &str| None),
                 );
             }
             // the chosen one's pencil: its settings
@@ -264,6 +264,7 @@ pub fn WatermarkSettings(history: MutableState<History>, picture: Option<Arc<Rgb
     };
     let s = wm.settings.clone();
     let layers = history.get().shown().layers.clone();
+    let strokes = history.get().shown().strokes.clone();
     let picking = remember(|| mutable_state_of(false));
     if picking.get() {
         let (h, p1, p2) = (history.clone(), picking.clone(), picking.clone());
@@ -310,10 +311,10 @@ pub fn WatermarkSettings(history: MutableState<History>, picture: Option<Arc<Rgb
                 modifier = Modifier.fill_max_width().weight(0.42),
                 content_alignment = Alignment::Center,
                 content = {
-                    let (picture, wm, ctx, layers) = (picture.clone(), wm.clone(), ctx.clone(), layers.clone());
+                    let (picture, wm, ctx, layers, strokes) = (picture.clone(), wm.clone(), ctx.clone(), layers.clone(), strokes.clone());
                     move || {
                         if let Some(img) = picture.clone() {
-                            PicturePreview(img, Some(wm.clone()), layers.clone(), ctx.clone());
+                            PicturePreview(img, Some(wm.clone()), layers.clone(), strokes.clone(), ctx.clone());
                         }
                     }
                 },

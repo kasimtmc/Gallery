@@ -297,4 +297,18 @@
     <string name="collage_blurred">Bulanık fotoğraf</string>
     <string name="collage_pick">Bir fotoğraf seç</string>
     <string name="collage_free_hint">Öne almak için fotoğrafa dokun; sürükle, büyüt, döndür</string>
+    <string name="tab_markup">Çizim</string>
+    <string name="pen_pen">Kalem</string>
+    <string name="pen_marker">Fosforlu</string>
+    <string name="pen_neon">Neon</string>
+    <string name="pen_mosaic">Mozaik</string>
+    <string name="pen_blur">Bulanık</string>
+    <string name="pen_eraser">Silgi</string>
+    <string name="shape_free">Serbest</string>
+    <string name="shape_line">Çizgi</string>
+    <string name="shape_arrow">Ok</string>
+    <string name="shape_rect">Dikdörtgen</string>
+    <string name="shape_ellipse">Elips</string>
+    <string name="markup_width">Kalınlık</string>
+    <string name="markup_opacity">Saydamlık</string>
 </resources>

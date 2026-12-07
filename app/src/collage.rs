@@ -25,10 +25,10 @@ fn density() -> Density {
     Density { density: 1.0, font_scale: 1.0 }
 }
 
-/// `src` halved again and again (each step averaging its pixels) until it is about [`BLUR_SIDE`] across.
-fn shrunk(src: &ImageBitmap) -> Option<ImageBitmap> {
+/// `src` halved again and again (each step averaging its pixels) until it is no more than `side` across.
+pub fn shrunk(src: &ImageBitmap, side: i32) -> Option<ImageBitmap> {
     let mut now = src.clone();
-    while now.width().max(now.height()) > BLUR_SIDE {
+    while now.width().max(now.height()) > side {
         let (w, h) = ((now.width() / 2).max(1), (now.height() / 2).max(1));
         let next = new_bitmap(w, h)?;
         {
@@ -47,7 +47,7 @@ pub fn blurred(path: &str, max: u32) -> Option<ImageBitmap> {
     if let Some(b) = BLURS.with(|m| m.borrow().get(&key).cloned()) {
         return Some(b);
     }
-    let b = shrunk(&crate::layers::bitmap(path, max)?)?;
+    let b = shrunk(&crate::layers::bitmap(path, max)?, BLUR_SIDE)?;
     BLURS.with(|m| m.borrow_mut().insert(key, b.clone()));
     Some(b)
 }

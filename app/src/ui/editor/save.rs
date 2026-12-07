@@ -30,7 +30,7 @@ pub fn read_layers(layers: &[Layer]) {
 
 /// `img` with its layers and watermark drawn on it (the frame around it), its pixels read back; none if it couldn't
 /// be drawn. On the UI thread, the layers' pictures read first.
-pub fn draw_over(img: &RgbaImage, wm: Option<&Watermark>, layers: &[Layer], ctx: &Ctx) -> Option<ImageBitmap> {
+pub fn draw_over(img: &RgbaImage, wm: Option<&Watermark>, layers: &[Layer], strokes: &[gallery_edit::markup::Stroke], ctx: &Ctx) -> Option<ImageBitmap> {
     let Some(scene) = Scene::of(img) else {
         log("saving: the picture couldn't be made a bitmap");
         return None;
@@ -46,7 +46,7 @@ pub fn draw_over(img: &RgbaImage, wm: Option<&Watermark>, layers: &[Layer], ctx:
         let mut canvas = DrawCanvas::from_image(&bitmap);
         let mut scope = DrawScope::over_canvas(&mut canvas, Size::new(w as f32, h as f32), LayoutDirection::Ltr, Density { density: 1.0, font_scale: 1.0 });
         let images = |p: &str| crate::layers::bitmap(p, LAYER_SIDE);
-        picture(&mut scope, &ctx.measurer, &ctx.fonts, &scene, &lines, wm, layers, &images);
+        picture(&mut scope, &ctx.measurer, &ctx.fonts, &scene, &lines, wm, layers, strokes, &images);
     }
     // (read back here, where the renderer is: writing it can go elsewhere then)
     let pixels = bitmap.pixels();

@@ -14,6 +14,8 @@ pub struct Scene {
     pub photo: ImageBitmap,
     pub tiny: ImageBitmap,
     pub average: Color,
+    /// The photo made small for a mosaic and for a blur (made when first asked for).
+    hidden: std::rc::Rc<std::cell::RefCell<[Option<ImageBitmap>; 2]>>,
 }
 
 impl Scene {
@@ -29,7 +31,18 @@ impl Scene {
         }
         let average = Color::new(r / n / 255.0, g / n / 255.0, b / n / 255.0, 1.0);
         let tiny = ImageBitmap::from_pixels(small.width() as i32, small.height() as i32, small.into_raw())?;
-        Some(Scene { photo, tiny, average })
+        Some(Scene { photo, tiny, average, hidden: Default::default() })
+    }
+
+    /// The photo made small: in `side` squares at most across (a mosaic's, a blur's), drawn bigger to hide it.
+    pub fn small(&self, blur: bool) -> Option<ImageBitmap> {
+        let i = blur as usize;
+        if let Some(b) = &self.hidden.borrow()[i] {
+            return Some(b.clone());
+        }
+        let b = crate::collage::shrunk(&self.photo, if blur { 56 } else { 32 })?;
+        self.hidden.borrow_mut()[i] = Some(b.clone());
+        Some(b)
     }
 
     pub fn size(&self) -> (f32, f32) {
@@ -671,10 +684,14 @@ pub fn picture(
     lines: &Lines,
     wm: Option<&Watermark>,
     layers: &[gallery_edit::layers::Layer],
+    strokes: &[gallery_edit::markup::Stroke],
     images: &dyn Fn(&str) -> Option<ImageBitmap>,
 ) {
     let look = crate::layers::draw::Look { measurer, fonts, images };
-    let mut on_photo = |s: &mut DrawScope, f: &Frame| crate::layers::draw::draw_layers(s, &look, layers, f.x, f.y, f.w, f.h);
+    let mut on_photo = |s: &mut DrawScope, f: &Frame| {
+        crate::layers::draw::draw_layers(s, &look, layers, f.x, f.y, f.w, f.h);
+        crate::markup::draw_strokes(s, scene, strokes, f.x, f.y, f.w, f.h);
+    };
     match wm {
         Some(wm) if super::designs::design(wm.design).is_some() => draw(scope, measurer, fonts, scene, lines, wm, &mut on_photo),
         _ => {
@@ -701,10 +718,11 @@ pub fn picture_fitted(
     lines: &Lines,
     wm: Option<&Watermark>,
     layers: &[gallery_edit::layers::Layer],
+    strokes: &[gallery_edit::markup::Stroke],
     images: &dyn Fn(&str) -> Option<ImageBitmap>,
 ) {
     let (pw, ph) = scene.size();
     let f = frame_of(wm, pw, ph);
     let (k, dx, dy) = fit(&f, scope.size());
-    scope.translate_with(dx, dy, |s| s.scale_with(k, k, Offset::Zero, |s| picture(s, measurer, fonts, scene, lines, wm, layers, images)));
+    scope.translate_with(dx, dy, |s| s.scale_with(k, k, Offset::Zero, |s| picture(s, measurer, fonts, scene, lines, wm, layers, strokes, images)));
 }

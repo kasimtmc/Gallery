@@ -7,6 +7,7 @@ mod crop;
 pub(crate) mod filters;
 mod font_picker;
 pub(crate) mod layers;
+mod markup;
 pub(crate) mod save;
 mod sticker_page;
 mod watermark;
@@ -31,6 +32,7 @@ pub enum Tab {
     Adjust,
     Filters,
     Layers,
+    Markup,
     Watermark,
     Ai,
 }
@@ -114,6 +116,7 @@ pub fn Editor(item: MediaItem, items: Arc<[MediaItem]>, on_close: Rc<dyn Fn()>) 
     let wm_ctx = watermark::remember_ctx(item.clone());
     let wm_editing = remember(|| mutable_state_of(false));
     let layer_ui = layers::remember_layer_ui();
+    let markup_ui = markup::remember_markup_ui();
     let page_scope = remember_coroutine_scope();
     // What the preview shows: the crop tab shows the whole (turned) picture with the crop's frame over it.
     let shown = {
@@ -122,6 +125,7 @@ pub fn Editor(item: MediaItem, items: Arc<[MediaItem]>, on_close: Rc<dyn Fn()>) 
             s.crop = None;
             s.watermark = None;
             s.layers.clear();
+            s.strokes.clear();
         }
         if tab.get() == Tab::Ai {
             // (the AI tools work on the base itself: no crop, turn or color over it, taps land where they look)
@@ -178,18 +182,18 @@ pub fn Editor(item: MediaItem, items: Arc<[MediaItem]>, on_close: Rc<dyn Fn()>) 
             scope.launch(async move {
                 let src = PathBuf::from(&scope_item.path);
                 let tmp = temp_file(png);
-                let written = if stack.watermark.is_some() || !stack.layers.is_empty() {
-                    let (wm, layers) = (stack.watermark.clone(), stack.layers.clone());
+                let written = if stack.watermark.is_some() || !stack.layers.is_empty() || !stack.strokes.is_empty() {
+                    let (wm, layers, strokes) = (stack.watermark.clone(), stack.layers.clone(), stack.strokes.clone());
                     // the edit rendered aside, the watermark drawn over it here (KompozR draws on this thread), then
                     // written with the photo's EXIF
-                    let plain = gallery_edit::EditStack { watermark: None, layers: Vec::new(), ..stack.clone() };
+                    let plain = gallery_edit::EditStack { watermark: None, layers: Vec::new(), strokes: Vec::new(), ..stack.clone() };
                     let read = layers.clone();
                     let rendered = with_context_background(Dispatchers::IO, move || async move {
                         save::read_layers(&read);
                         render(&base, &plain, None)
                     })
                     .await;
-                    match save::draw_over(&rendered, wm.as_ref(), &layers, &wm_ctx) {
+                    match save::draw_over(&rendered, wm.as_ref(), &layers, &strokes, &wm_ctx) {
                         Some(bitmap) => with_context_background(Dispatchers::IO, {
                             let (tmp, src) = (tmp.clone(), src.clone());
                             move || async move { save::write(&bitmap, &src, &tmp) }
@@ -236,10 +240,10 @@ pub fn Editor(item: MediaItem, items: Arc<[MediaItem]>, on_close: Rc<dyn Fn()>) 
                 content = || {
                     let original = bases.get().preview(0);
                     let picture = if comparing.get() { original } else { rendered.get().or(source.clone()) };
-                    let over = shown.watermark.is_some() || !shown.layers.is_empty();
+                    let over = shown.watermark.is_some() || !shown.layers.is_empty() || !shown.strokes.is_empty();
                     match (picture.clone(), over) {
                         (Some(img), true) if !comparing.get() => {
-                            watermark::PicturePreview(img, shown.watermark.clone(), shown.layers.clone(), wm_ctx.clone())
+                            watermark::PicturePreview(img, shown.watermark.clone(), shown.layers.clone(), shown.strokes.clone(), wm_ctx.clone())
                         }
                         (Some(img), _) => Preview(img),
                         _ => IndeterminateCircularProgressIndicator(),
@@ -249,6 +253,12 @@ pub fn Editor(item: MediaItem, items: Arc<[MediaItem]>, on_close: Rc<dyn Fn()>) 
                         && let Some(img) = rendered.get().or(source.clone())
                     {
                         layers::LayersOverlay(history.clone(), layer_ui.clone(), (img.width(), img.height()), shown.watermark.clone(), wm_ctx.clone());
+                    }
+                    if tab.get() == Tab::Markup
+                        && !comparing.get()
+                        && let Some(img) = rendered.get().or(source.clone())
+                    {
+                        markup::MarkupOverlay(history.clone(), markup_ui.clone(), (img.width(), img.height()), shown.watermark.clone());
                     }
                     if tab.get() == Tab::Crop
                         && let Some(img) = rendered.get()
@@ -290,6 +300,7 @@ pub fn Editor(item: MediaItem, items: Arc<[MediaItem]>, on_close: Rc<dyn Fn()>) 
                 Tab::Adjust => adjust::AdjustTools(history.clone()),
                 Tab::Filters => filters::FilterTools(history.clone(), source.clone()),
                 Tab::Layers => layers::LayersTools(history.clone(), layer_ui.clone()),
+                Tab::Markup => markup::MarkupTools(markup_ui.clone()),
                 Tab::Watermark => watermark::WatermarkTools(history.clone(), rendered.get().or(source.clone()), wm_ctx.clone(), wm_editing.clone()),
                 Tab::Ai => ai::AiTools(history.clone(), bases.clone(), ai.clone()),
             }
@@ -402,7 +413,7 @@ fn TopBar(history: MutableState<History>, on_close: Rc<dyn Fn()>, on_save: Rc<dy
 }
 
 /// The sections, in the order they are shown.
-const TABS: [Tab; 6] = [Tab::Ai, Tab::Crop, Tab::Adjust, Tab::Filters, Tab::Layers, Tab::Watermark];
+const TABS: [Tab; 7] = [Tab::Ai, Tab::Crop, Tab::Adjust, Tab::Filters, Tab::Layers, Tab::Markup, Tab::Watermark];
 
 #[kompozable]
 fn Tabs(tab: MutableState<Tab>) {
@@ -415,6 +426,7 @@ fn Tabs(tab: MutableState<Tab>) {
                 Tab::Adjust => Res::string::tab_adjust(),
                 Tab::Filters => Res::string::tab_filters(),
                 Tab::Layers => Res::string::tab_layers(),
+                Tab::Markup => Res::string::tab_markup(),
                 Tab::Watermark => Res::string::tab_watermark(),
             })
         })
