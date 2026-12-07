@@ -4,7 +4,7 @@ use crate::Res;
 use gallery_edit::{History, Tool};
 use kompoz::prelude::*;
 
-fn icon(t: Tool) -> ImageVector {
+pub(crate) fn icon(t: Tool) -> ImageVector {
     match t {
         Tool::Exposure => Icons::Filled::Exposure(),
         Tool::Contrast => Icons::Filled::Contrast(),
@@ -18,7 +18,7 @@ fn icon(t: Tool) -> ImageVector {
     }
 }
 
-fn label(t: Tool) -> StringResource {
+pub(crate) fn label(t: Tool) -> StringResource {
     match t {
         Tool::Exposure => Res::string::tool_exposure(),
         Tool::Contrast => Res::string::tool_contrast(),

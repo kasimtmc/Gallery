@@ -41,6 +41,7 @@
     <string name="video_split">Böl</string>
     <string name="video_speed">Hız</string>
     <string name="video_volume">Ses seviyesi</string>
+    <string name="video_save_failed">Video kaydedilemedi</string>
     <string name="favorites">Favoriler</string>
     <string name="videos">Videolar</string>
     <string name="trash">Çöp kutusu</string>

@@ -1,5 +1,6 @@
-//! A video's edit (Plan 7): the parts of the source kept, in order, each with its speed and volume; the whole turned
-//! and muted. Times are the source's (ms) for a part's ends, the edit's (ms, after speeds) for the timeline.
+//! A video's edit (Plan 7): the parts of the source kept, in order, each with its speed and volume; the whole turned,
+//! muted, and its colours adjusted and filtered as a photo's are (the per-pixel tools only: as a 3D table, a LUT,
+//! the preview's and the export's alike). Times are the source's (ms) for a part's ends, the edit's (ms, after speeds) for the timeline.
 
 /// A part of the source kept.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -24,6 +25,11 @@ impl Segment {
 pub const SHORTEST: f32 = 300.0;
 pub const SPEEDS: [f32; 7] = [0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 4.0];
 
+use crate::{Adjust, Filter};
+
+/// The colour table's side (33³ entries, as `.cube` files often are).
+pub const LUT_SIZE: usize = 33;
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct VideoEdit {
     pub segments: Vec<Segment>,
@@ -32,6 +38,10 @@ pub struct VideoEdit {
     pub mute: bool,
     /// The source's length (ms).
     pub source_length: f32,
+    /// The light and colour tools (sharpness and vignette not: they aren't per pixel).
+    pub adjust: Adjust,
+    pub filter: Option<Filter>,
+    pub filter_strength: f32,
 }
 
 impl VideoEdit {
@@ -42,7 +52,66 @@ impl VideoEdit {
             quarter_turns: 0,
             mute: false,
             source_length,
+            adjust: Adjust::default(),
+            filter: None,
+            filter_strength: 1.0,
         }
+    }
+
+    /// Its colours are changed (the table is needed).
+    pub fn has_color(&self) -> bool {
+        let plain = Adjust { sharpness: 0.0, vignette: 0.0, ..self.adjust };
+        !plain.is_identity() || self.filter.is_some()
+    }
+
+    /// The colour table: LUT_SIZE³ RGB entries, red changing fastest, then green, then blue (`.cube`'s order).
+    pub fn color_lut(&self) -> Vec<[u8; 3]> {
+        let n = LUT_SIZE;
+        let step = |i: usize| ((i as f32 / (n - 1) as f32) * 255.0).round() as u8;
+        let mut img = image::RgbaImage::new((n * n) as u32, n as u32);
+        for b in 0..n {
+            for g in 0..n {
+                for r in 0..n {
+                    img.put_pixel((g * n + r) as u32, b as u32, image::Rgba([step(r), step(g), step(b), 255]));
+                }
+            }
+        }
+        crate::apply_color(&mut img, &self.adjust, self.filter.map(|f| (f, self.filter_strength)));
+        let mut out = Vec::with_capacity(n * n * n);
+        for b in 0..n {
+            for g in 0..n {
+                for r in 0..n {
+                    let p = img.get_pixel((g * n + r) as u32, b as u32);
+                    out.push([p[0], p[1], p[2]]);
+                }
+            }
+        }
+        out
+    }
+
+    /// The colour table as an mpv user shader (the GPU applies it, on the picture as shown): a 3D texture of the
+    /// table, looked up for each pixel at the output.
+    pub fn color_shader(&self) -> String {
+        let n = LUT_SIZE;
+        let mut hex = String::with_capacity(n * n * n * 8);
+        for c in self.color_lut() {
+            hex.push_str(&format!("{:02x}{:02x}{:02x}ff", c[0], c[1], c[2]));
+        }
+        format!(
+            "//!TEXTURE LOOK\n//!SIZE {n} {n} {n}\n//!FORMAT rgba8\n//!FILTER LINEAR\n{hex}\n\n\
+             //!HOOK OUTPUT\n//!BIND HOOKED\n//!BIND LOOK\n//!DESC look\n\
+             vec4 hook() {{\n    vec4 c = HOOKED_texOff(0);\n    vec3 at = clamp(c.rgb, 0.0, 1.0) * ({m}.0 / {n}.0) + 0.5 / {n}.0;\n    c.rgb = texture(LOOK, at).rgb;\n    return c;\n}}\n",
+            m = n - 1
+        )
+    }
+
+    /// The colour table as a `.cube` file's text (what mpv's lut3d and the exporter read).
+    pub fn color_cube(&self) -> String {
+        let mut s = format!("LUT_3D_SIZE {LUT_SIZE}\n");
+        for c in self.color_lut() {
+            s.push_str(&format!("{:.4} {:.4} {:.4}\n", c[0] as f32 / 255.0, c[1] as f32 / 255.0, c[2] as f32 / 255.0));
+        }
+        s
     }
 
     /// How long the edit plays (ms).
@@ -120,11 +189,12 @@ impl VideoEdit {
 
     /// Nothing but cutting, turning and muting of one part: written without re-encoding.
     pub fn is_lossless(&self) -> bool {
-        self.segments.len() == 1 && self.segments[0].speed == 1.0 && self.segments[0].volume == 1.0
+        self.segments.len() == 1 && self.segments[0].speed == 1.0 && self.segments[0].volume == 1.0 && !self.has_color()
     }
 
-    /// The edit as the platform's exporter reads it (JSON): the source's id, the parts, the turn, mute.
-    pub fn to_json(&self, source_id: i64) -> String {
+    /// The edit as the platform's exporter reads it (JSON): the source's id, the parts, the turn, mute, and the colour
+    /// table's `.cube` file (`lut`) when its colours change.
+    pub fn to_json(&self, source_id: i64, lut: Option<&str>) -> String {
         let parts: Vec<String> = self
             .segments
             .iter()
@@ -138,8 +208,9 @@ impl VideoEdit {
                 )
             })
             .collect();
+        let lut = lut.map_or(String::new(), |p| format!(",\"lut\":\"{}\"", p.replace('\\', "\\\\").replace('"', "\\\"")));
         format!(
-            "{{\"id\":{source_id},\"parts\":[{}],\"rotation\":{},\"mute\":{}}}",
+            "{{\"id\":{source_id},\"parts\":[{}],\"rotation\":{},\"mute\":{}{lut}}}",
             parts.join(","),
             self.quarter_turns.rem_euclid(4) * 90,
             self.mute
@@ -196,6 +267,29 @@ mod tests {
     fn json_for_the_exporter() {
         let mut e = VideoEdit::new(2_000.0);
         e.quarter_turns = 1;
-        assert_eq!(e.to_json(7), r#"{"id":7,"parts":[{"in":0,"out":2000,"speed":1,"volume":1}],"rotation":90,"mute":false}"#);
+        assert_eq!(e.to_json(7, None), r#"{"id":7,"parts":[{"in":0,"out":2000,"speed":1,"volume":1}],"rotation":90,"mute":false}"#);
+        assert!(e.to_json(7, Some("/c/a.cube")).ends_with(r#","lut":"/c/a.cube"}"#));
+    }
+
+    #[test]
+    fn the_identity_table_is_the_identity() {
+        let e = VideoEdit::new(1_000.0);
+        assert!(!e.has_color());
+        let lut = e.color_lut();
+        assert_eq!(lut.len(), LUT_SIZE * LUT_SIZE * LUT_SIZE);
+        // red fastest: entry 1 is (step 1, 0, 0)
+        assert_eq!(lut[1], [8, 0, 0]);
+        assert_eq!(lut[LUT_SIZE], [0, 8, 0]);
+        assert_eq!(*lut.last().unwrap(), [255, 255, 255]);
+    }
+
+    #[test]
+    fn a_filter_changes_the_table() {
+        let mut e = VideoEdit::new(1_000.0);
+        e.filter = Some(Filter::Mono);
+        assert!(e.has_color() && !e.is_lossless());
+        let red = e.color_lut()[LUT_SIZE - 1]; // pure red
+        assert!(red[0] == red[1] && red[1] == red[2], "mono: {red:?}");
+        assert!(e.color_cube().starts_with("LUT_3D_SIZE 33\n"));
     }
 }

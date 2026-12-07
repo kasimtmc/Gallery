@@ -42,6 +42,7 @@
     <string name="video_split">Split</string>
     <string name="video_speed">Speed</string>
     <string name="video_volume">Volume</string>
+    <string name="video_save_failed">The video couldn\'t be saved</string>
     <string name="favorites">Favorites</string>
     <string name="videos">Videos</string>
     <string name="trash">Trash</string>

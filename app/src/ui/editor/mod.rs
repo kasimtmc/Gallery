@@ -1,10 +1,10 @@
 //! The photo editor: crop, adjust, filters on a preview made by gallery-edit (the same code that saves, from a
 //! smaller copy of the photo); undo, redo, a look at the original; save as a copy or over the original.
 
-mod adjust;
+pub(crate) mod adjust;
 mod ai;
 mod crop;
-mod filters;
+pub(crate) mod filters;
 pub mod tiles;
 
 use crate::Res;

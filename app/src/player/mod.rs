@@ -117,6 +117,16 @@ impl Player {
         let _ = self.mpv.set_property("video-rotate", &degrees.rem_euclid(360).to_string());
     }
 
+    /// A colour table (`.cube` file) over the picture, or none.
+    /// A look (an mpv user shader: the colour table on the GPU) over the picture, or none. (Shaders don't reach
+    /// frames decoded straight to the screen: with one the decoder hands its frames to mpv's renderer.)
+    pub fn set_look(&self, shader: Option<&str>) {
+        if cfg!(target_os = "android") {
+            let _ = self.mpv.set_property("hwdec", if shader.is_some() { "mediacodec-copy" } else { "mediacodec,mediacodec-copy" });
+        }
+        let _ = self.mpv.set_property("glsl-shaders", shader.unwrap_or(""));
+    }
+
     pub fn set_mute(&self, mute: bool) {
         let _ = self.mpv.set_property("mute", if mute { "yes" } else { "no" });
     }

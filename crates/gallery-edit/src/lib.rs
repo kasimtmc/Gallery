@@ -15,6 +15,7 @@ pub use crop::{Corner, centered_crop, move_corner};
 pub use geometry::straighten_scale;
 pub use history::History;
 pub use stack::{Adjust, EditStack, Filter, Rect01, Tool};
+pub use color::apply_color;
 
 use image::{RgbaImage, imageops};
 

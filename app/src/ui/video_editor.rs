@@ -39,6 +39,56 @@ enum Bar {
     Edit,
     Speed,
     Volume,
+    Adjust(gallery_edit::Tool),
+    Filters,
+}
+
+/// The light and colour tools a video takes (per pixel: not sharpness, not vignette).
+const VIDEO_TOOLS: [gallery_edit::Tool; 7] = [
+    gallery_edit::Tool::Exposure,
+    gallery_edit::Tool::Contrast,
+    gallery_edit::Tool::Highlights,
+    gallery_edit::Tool::Shadows,
+    gallery_edit::Tool::Temperature,
+    gallery_edit::Tool::Tint,
+    gallery_edit::Tool::Saturation,
+];
+
+/// The edit's colour table as an mpv shader for the preview (a new name each time: mpv reads a file once), or none.
+fn write_shader(e: &VideoEdit) -> Option<String> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static N: AtomicU64 = AtomicU64::new(0);
+    if !e.has_color() {
+        return None;
+    }
+    let dir = bridge().cache_dir().join("looks");
+    let _ = std::fs::create_dir_all(&dir);
+    let n = N.fetch_add(1, Ordering::Relaxed);
+    if n > 0 {
+        let _ = std::fs::remove_file(dir.join(format!("look-{}.glsl", n - 1)));
+    }
+    let path = dir.join(format!("look-{n}.glsl"));
+    std::fs::write(&path, e.color_shader()).ok()?;
+    Some(path.to_string_lossy().into_owned())
+}
+
+/// The edit's colour table as a `.cube` file for the exporter, or none.
+fn write_look(e: &VideoEdit) -> Option<String> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static N: AtomicU64 = AtomicU64::new(0);
+    if !e.has_color() {
+        return None;
+    }
+    let dir = bridge().cache_dir().join("looks");
+    let _ = std::fs::create_dir_all(&dir);
+    let n = N.fetch_add(1, Ordering::Relaxed);
+    // (the one before goes)
+    if n > 0 {
+        let _ = std::fs::remove_file(dir.join(format!("look-{}.cube", n - 1)));
+    }
+    let path = dir.join(format!("look-{n}.cube"));
+    std::fs::write(&path, e.color_cube()).ok()?;
+    Some(path.to_string_lossy().into_owned())
 }
 
 /// The edits made, for undo and redo.
@@ -136,6 +186,16 @@ pub fn VideoEditor(item: MediaItem, on_close: Rc<dyn Fn()>) {
         p.set_volume(if e.mute { 0.0 } else { (seg.volume / 1.3).min(1.0) });
         p.set_rotation(e.quarter_turns * 90);
     });
+    // the look (the colour table) on the preview, as the edit's colours change
+    let look_key = (edit.adjust, edit.filter, edit.filter_strength.to_bits());
+    let (lp, le) = (player.clone(), edit.clone());
+    LaunchedEffect(format!("{look_key:?}"), async move {
+        let e = le.clone();
+        let shader = with_context_background(Dispatchers::IO, move || async move { write_shader(&e) }).await;
+        if let Some(p) = &lp {
+            p.set_look(shader.as_deref());
+        }
+    });
     // the source's frames for the timeline, made in the background
     let frames = remember_keyed(item.id, || mutable_state_of(vec![None::<PathBuf>; FRAMES]));
     let (path, id, f) = (item.path.clone(), item.id, frames.clone());
@@ -154,6 +214,37 @@ pub fn VideoEditor(item: MediaItem, on_close: Rc<dyn Fn()>) {
                 f.set(v);
             }
         }
+    });
+    // the strip's frames with the look (made again as the colours change)
+    let looked = remember_keyed(item.id, || mutable_state_of(vec![None::<PathBuf>; FRAMES]));
+    let (lf, le2, raw) = (looked.clone(), edit.clone(), frames.get());
+    LaunchedEffect((format!("{look_key:?}"), raw.iter().filter(|f| f.is_some()).count()), async move {
+        let (e, raw) = (le2.clone(), raw.clone());
+        let out = with_context_background(Dispatchers::IO, move || async move {
+            if !e.has_color() {
+                return raw;
+            }
+            let tag = format!("{:x}", {
+                use std::hash::{Hash, Hasher};
+                let mut h = std::collections::hash_map::DefaultHasher::new();
+                format!("{:?}{:?}{}", e.adjust, e.filter, e.filter_strength).hash(&mut h);
+                h.finish()
+            });
+            raw.iter()
+                .map(|f| {
+                    let f = f.as_ref()?;
+                    let to = f.with_file_name(format!("{}-{tag}.jpg", f.file_stem()?.to_string_lossy()));
+                    if !to.exists() {
+                        let mut img = ::image::open(f).ok()?.to_rgba8();
+                        gallery_edit::apply_color(&mut img, &e.adjust, e.filter.map(|x| (x, e.filter_strength)));
+                        ::image::DynamicImage::ImageRgba8(img).to_rgb8().save(&to).ok()?;
+                    }
+                    Some(to)
+                })
+                .collect()
+        })
+        .await;
+        lf.set(out);
     });
     // saving: the export's progress while it runs
     let (pr, sv) = (progress.clone(), saving.clone());
@@ -181,7 +272,8 @@ pub fn VideoEditor(item: MediaItem, on_close: Rc<dyn Fn()>) {
                         let s = e.segments[0];
                         bridge().edit_video(&it, s.source_in as i64, s.source_out as i64, e.quarter_turns * 90, e.mute, &name)
                     } else {
-                        bridge().export_video(&e.to_json(it.id), &name)
+                        let cube = write_look(&e);
+                        bridge().export_video(&e.to_json(it.id, cube.as_deref()), &name)
                     }
                 })
                 .await;
@@ -251,7 +343,7 @@ pub fn VideoEditor(item: MediaItem, on_close: Rc<dyn Fn()>) {
                         },
                     );
                     if saving.get() == Saving::Failed {
-                        Text(string_resource(Res::string::save_failed()), color = MaterialTheme::color_scheme().error, modifier = Modifier.padding_hv(16.dp(), 4.dp()));
+                        Text(string_resource(Res::string::video_save_failed()), color = MaterialTheme::color_scheme().error, modifier = Modifier.padding_hv(16.dp(), 4.dp()));
                     }
                     // play, the times, undo / redo
                     let (p, ph, can_undo, can_redo, ed1, ed2) =
@@ -309,7 +401,7 @@ pub fn VideoEditor(item: MediaItem, on_close: Rc<dyn Fn()>) {
                             );
                         },
                     );
-                    Timeline(edit.clone(), frames.get(), playhead.clone(), scrubbing.clone(), selected.clone(), player.clone(), change.clone());
+                    Timeline(edit.clone(), looked.get(), playhead.clone(), scrubbing.clone(), selected.clone(), player.clone(), change.clone());
                     Tools(edit.clone(), bar.clone(), selected.clone(), playhead.clone(), change.clone());
                 },
             );
@@ -537,13 +629,126 @@ fn Tools(edit: VideoEdit, bar: MutableState<Bar>, selected: MutableState<Option<
                     modifier = Modifier.padding_hv(24.dp(), 0.dp()),
                 );
             }
+            if let Bar::Adjust(tool) = mode {
+                let (e, c) = (edit.clone(), change.clone());
+                let value = edit.adjust.get(tool);
+                let live = remember_keyed((tool, value.to_bits()), || mutable_state_of(value));
+                let (l1, l2) = (live.clone(), live.clone());
+                Text(
+                    format!("{}  {:+.0}", string_resource(crate::ui::editor::adjust::label(tool)), live.get() * 100.0),
+                    color = Color::White,
+                    modifier = Modifier.padding_hv(24.dp(), 0.dp()),
+                );
+                Slider(
+                    live.get(),
+                    on_value_change = move |v| l1.set(v),
+                    value_range = -1.0..=1.0,
+                    on_value_change_finished = Some(Rc::new(move || {
+                        let mut n = e.clone();
+                        n.adjust = n.adjust.with(tool, l2.get());
+                        c(n);
+                    })),
+                    modifier = Modifier.padding_hv(24.dp(), 0.dp()),
+                );
+            }
+            if mode == Bar::Filters && edit.filter.is_some() {
+                let (e, c) = (edit.clone(), change.clone());
+                let live = remember_keyed(edit.filter_strength.to_bits(), || mutable_state_of(edit.filter_strength));
+                let (l1, l2) = (live.clone(), live.clone());
+                Text(format!("{}  {:.0} %", string_resource(Res::string::strength()), live.get() * 100.0), color = Color::White, modifier = Modifier.padding_hv(24.dp(), 0.dp()));
+                Slider(
+                    live.get(),
+                    on_value_change = move |v| l1.set(v),
+                    on_value_change_finished = Some(Rc::new(move || {
+                        let mut n = e.clone();
+                        n.filter_strength = l2.get();
+                        c(n);
+                    })),
+                    modifier = Modifier.padding_hv(24.dp(), 0.dp()),
+                );
+            }
             let (e, c, b, s, ph) = (edit.clone(), change.clone(), bar.clone(), selected.clone(), playhead.clone());
             TileRow(Rc::new(move |this: &mut LazyListScope| {
+                // the light and colour tools
+                if let Bar::Adjust(_) = mode {
+                    let b0 = b.clone();
+                    this.item(content = move || {
+                        let b = b0.clone();
+                        ToolTile(Icons::AutoMirrored::Filled::ArrowBack(), string_resource(Res::string::back()), Color::White, Rc::new(move || b.set(Bar::Main)));
+                    });
+                    for t in VIDEO_TOOLS {
+                        let (b, e) = (b.clone(), e.clone());
+                        this.item(content = move || {
+                            let b = b.clone();
+                            ToolTile(
+                                crate::ui::editor::adjust::icon(t),
+                                string_resource(crate::ui::editor::adjust::label(t)),
+                                Color::White,
+                                Rc::new(move || b.set(Bar::Adjust(t))),
+                                selected = mode == Bar::Adjust(t),
+                                marked = e.adjust.get(t) != 0.0,
+                            );
+                        });
+                    }
+                    return;
+                }
+                // the filters
+                if mode == Bar::Filters {
+                    let b0 = b.clone();
+                    this.item(content = move || {
+                        let b = b0.clone();
+                        ToolTile(Icons::AutoMirrored::Filled::ArrowBack(), string_resource(Res::string::back()), Color::White, Rc::new(move || b.set(Bar::Main)));
+                    });
+                    let mut all: Vec<Option<gallery_edit::Filter>> = vec![None];
+                    all.extend(gallery_edit::Filter::ALL.iter().copied().map(Some));
+                    for f in all {
+                        let (e, c) = (e.clone(), c.clone());
+                        this.item(content = move || {
+                            let (e2, c) = (e.clone(), c.clone());
+                            ToolTile(
+                                Icons::Filled::Palette(),
+                                string_resource(crate::ui::editor::filters::label(f)),
+                                Color::White,
+                                Rc::new(move || {
+                                    let mut n = e2.clone();
+                                    n.filter = f;
+                                    n.filter_strength = 1.0;
+                                    c(n);
+                                }),
+                                selected = e.filter == f,
+                            );
+                        });
+                    }
+                    return;
+                }
                 if mode == Bar::Main {
                     let b = b.clone();
                     this.item(content = move || {
                         let b = b.clone();
                         ToolTile(Icons::Filled::ContentCut(), string_resource(Res::string::video_tool_edit()), Color::White, Rc::new(move || b.set(Bar::Edit)));
+                    });
+                    let (ba, ea) = (b.clone(), e.clone());
+                    this.item(content = move || {
+                        let b = ba.clone();
+                        let plain = gallery_edit::Adjust { sharpness: 0.0, vignette: 0.0, ..ea.adjust };
+                        ToolTile(
+                            Icons::Filled::Tune(),
+                            string_resource(Res::string::tab_adjust()),
+                            Color::White,
+                            Rc::new(move || b.set(Bar::Adjust(gallery_edit::Tool::Exposure))),
+                            marked = !plain.is_identity(),
+                        );
+                    });
+                    let (bf, ef) = (b.clone(), e.clone());
+                    this.item(content = move || {
+                        let b = bf.clone();
+                        ToolTile(
+                            Icons::Filled::Palette(),
+                            string_resource(Res::string::tab_filters()),
+                            Color::White,
+                            Rc::new(move || b.set(Bar::Filters)),
+                            marked = ef.filter.is_some(),
+                        );
                     });
                     let (e1, c1) = (e.clone(), c.clone());
                     this.item(content = move || {

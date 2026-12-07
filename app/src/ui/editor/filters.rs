@@ -6,7 +6,7 @@ use ::image::RgbaImage;
 use kompoz::prelude::*;
 use std::sync::Arc;
 
-fn label(f: Option<Filter>) -> StringResource {
+pub(crate) fn label(f: Option<Filter>) -> StringResource {
     match f {
         None => Res::string::filter_none(),
         Some(Filter::Vivid) => Res::string::filter_vivid(),

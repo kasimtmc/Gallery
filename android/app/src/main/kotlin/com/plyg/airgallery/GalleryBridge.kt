@@ -415,6 +415,18 @@ object GalleryBridge {
         val rotation = json.optInt("rotation", 0)
         val mute = json.optBoolean("mute", false)
         val parts = json.getJSONArray("parts")
+        // the colours: a .cube table (red fastest), as Media3's cube[r][g][b]
+        val lut = json.optString("lut", "").takeIf { it.isNotEmpty() }?.let { path ->
+            val values = File(path).readLines().filter { it.isNotBlank() && (it[0].isDigit() || it[0] == '-' || it[0] == '.') }
+                .map { line -> line.trim().split(Regex("\\s+")).map { Math.round(it.toFloat() * 255f).coerceIn(0, 255) } }
+            val n = Math.round(Math.cbrt(values.size.toDouble())).toInt()
+            val cube = Array(n) { Array(n) { IntArray(n) } }
+            for (b in 0 until n) for (g in 0 until n) for (r in 0 until n) {
+                val v = values[(b * n + g) * n + r]
+                cube[r][g][b] = android.graphics.Color.rgb(v[0], v[1], v[2])
+            }
+            androidx.media3.effect.SingleColorLut.createFromCube(cube)
+        }
         val items = (0 until parts.length()).map { k ->
             val p = parts.getJSONObject(k)
             val clip = androidx.media3.common.MediaItem.ClippingConfiguration.Builder()
@@ -429,6 +441,7 @@ object GalleryBridge {
                 video += androidx.media3.effect.ScaleAndRotateTransformation.Builder()
                     .setRotationDegrees(((360 - rotation) % 360).toFloat()).build()
             }
+            if (lut != null) video += lut
             if (volume != 1f) {
                 val mixer = androidx.media3.common.audio.ChannelMixingAudioProcessor()
                 for (channels in 1..8) {
@@ -449,7 +462,10 @@ object GalleryBridge {
             builder.build()
         }
         val sequence = androidx.media3.transformer.EditedMediaItemSequence.Builder(items).build()
-        val composition = androidx.media3.transformer.Composition.Builder(sequence).build()
+        // (a colour table works on SDR only: an HDR video is tone-mapped to SDR when its colours change)
+        val composition = androidx.media3.transformer.Composition.Builder(sequence).apply {
+            if (lut != null) setHdrMode(androidx.media3.transformer.Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL)
+        }.build()
         val tmp = File(activity.cacheDir, "exported-video.mp4").apply { delete() }
         val thread = android.os.HandlerThread("gallery-export").apply { start() }
         val handler = Handler(thread.looper)
