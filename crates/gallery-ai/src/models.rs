@@ -27,6 +27,17 @@ pub enum Model {
     /// An art style (the ONNX model zoo's fast neural style, BSD-3; its height and width freed by
     /// scripts/free-onnx-dims.py: they said 224 × 224 only).
     Style(Style),
+    /// Faces found (YuNet 2023mar, OpenCV's model zoo; MIT): 640 × 640.
+    FaceDetect,
+    /// Face restoration (GFPGAN v1.4, neurobytemind/GFPGANv1.4.onnx; Apache-2.0): a face aligned at 512 × 512.
+    FaceRestore,
+    /// Search: photos' vectors (SigLIP 2 base patch32 256's vision model, onnx-community's int8 export;
+    /// Apache-2.0).
+    SearchImage,
+    /// Search: texts' vectors (its text model, int8).
+    SearchText,
+    /// Search: the text model's tokenizer (Gemma's, tokenizer.json).
+    SearchTokenizer,
 }
 
 /// The art styles (fast neural style's five).
@@ -44,7 +55,7 @@ impl Style {
 }
 
 impl Model {
-    pub const ALL: [Model; 12] = [
+    pub const ALL: [Model; 17] = [
         Model::BiRefNetLite,
         Model::SamEncoder,
         Model::SamDecoder,
@@ -57,11 +68,16 @@ impl Model {
         Model::Style(Style::RainPrincess),
         Model::Style(Style::Udnie),
         Model::Style(Style::Pointilism),
+        Model::FaceDetect,
+        Model::FaceRestore,
+        Model::SearchImage,
+        Model::SearchText,
+        Model::SearchTokenizer,
     ];
 
     /// Big in memory once loaded (hundreds of MB): only one of these is kept at a time.
     fn heavy(self) -> bool {
-        matches!(self, Model::BiRefNetLite | Model::Lama | Model::Colorize)
+        matches!(self, Model::BiRefNetLite | Model::Lama | Model::Colorize | Model::FaceRestore)
     }
 
     pub fn file(self) -> &'static str {
@@ -78,6 +94,11 @@ impl Model {
             Model::Style(Style::RainPrincess) => "style_rain-princess.onnx",
             Model::Style(Style::Udnie) => "style_udnie.onnx",
             Model::Style(Style::Pointilism) => "style_pointilism.onnx",
+            Model::FaceDetect => "face_detection_yunet_2023mar.onnx",
+            Model::FaceRestore => "gfpgan_v1.4.onnx",
+            Model::SearchImage => "siglip2_vision_int8.onnx",
+            Model::SearchText => "siglip2_text_int8.onnx",
+            Model::SearchTokenizer => "siglip2_tokenizer.json",
         }
     }
 
@@ -91,6 +112,11 @@ impl Model {
             Model::Colorize => 135_602_344,
             Model::Sketch => 17_193_338,
             Model::Style(_) => 6_728_223,
+            Model::FaceDetect => 232_589,
+            Model::FaceRestore => 340_256_686,
+            Model::SearchImage => 95_915_855,
+            Model::SearchText => 283_438_275,
+            Model::SearchTokenizer => 34_363_039,
         }
     }
 
@@ -108,6 +134,11 @@ impl Model {
             Model::Style(Style::RainPrincess) => "e29388db32e9bd55e22b4f6ee1689562cf1c210559e99e4c59d93a8959dc9a07",
             Model::Style(Style::Udnie) => "30b5f0c0dcc7d1ef4710c02fc4940ca14f9cd2c94a20acf0a8adeca5136adebf",
             Model::Style(Style::Pointilism) => "be2a275136e7bcc54e9b2dae1b5900b8b54a88b53143f52a19d299dcb9a8b0ce",
+            Model::FaceDetect => "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4",
+            Model::FaceRestore => "cd7311b8d9e13cdb1e208b12363182da58c7bf45e26d1aa67bbeac4751aae92e",
+            Model::SearchImage => "2e0aa5748e1a018696f6e088753dbda1c5e596687d9b4193d18e32cb9e08b518",
+            Model::SearchText => "a65f51ba64196b88b58566de1ac8dcc09437701c02094606da70fad27723fbb7",
+            Model::SearchTokenizer => "cb9140fae3ac5122c972d37adf83e1248471a38147ad76f8215c8872c6fd8322",
         }
     }
 }

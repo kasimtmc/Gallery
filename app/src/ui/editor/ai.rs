@@ -6,7 +6,7 @@ use super::crop::fitted;
 use crate::Res;
 use crate::platform::bridge;
 use ::image::{GrayImage, Rgba, RgbaImage, imageops};
-use gallery_ai::{Model, Models, Point, Style, background, colorize, enhance, erase, select::Segmenter, style};
+use gallery_ai::{Model, Models, Point, Style, background, colorize, enhance, erase, face, select::Segmenter, style};
 use gallery_edit::History;
 use kompoz::prelude::*;
 use kompoz::ui::draw::DrawScope;
@@ -128,6 +128,8 @@ pub fn AiTools(history: MutableState<History>, bases: MutableState<Bases>, ai: M
     let core = [Model::BiRefNetLite, Model::SamEncoder, Model::SamDecoder, Model::Lama].iter().all(|x| m.present(*x));
     let has = |x: Model| m.present(x);
     let (can_enhance, can_colorize, can_sketch) = (has(Model::Enhance), has(Model::Colorize), has(Model::Sketch));
+    let can_faces = has(Model::FaceDetect) && has(Model::FaceRestore);
+    let no_face = string_resource(Res::string::ai_no_face());
     let styles: Vec<Style> = Style::ALL.into_iter().filter(|s| has(Model::Style(*s))).collect();
     Column(
         modifier = Modifier.fill_max_width().padding_hv(16.dp(), 8.dp()),
@@ -286,6 +288,26 @@ pub fn AiTools(history: MutableState<History>, bases: MutableState<Bases>, ai: M
                                 on_click = move || { let mut s = a4.get(); s.mode = if s.mode == Mode::Styles { Mode::None } else { Mode::Styles }; a4.set(s); },
                                 label = || Text(string_resource(Res::string::ai_styles())),
                                 leading_icon = Some(Rc::new(|| VectorIcon(Icons::Filled::Palette(), None, modifier = Modifier.size(18.dp()))) as Rc<dyn Fn()>),
+                            );
+                        });
+                    }
+                    if can_faces {
+                        let (sc, h, b, a, no_face) = (sc.clone(), h.clone(), b.clone(), a1.clone(), no_face.clone());
+                        this.item(content = move || {
+                            let (sc, h, b, a, no_face) = (sc.clone(), h.clone(), b.clone(), a.clone(), no_face.clone());
+                            AssistChip(
+                                enabled = !busy,
+                                on_click = move || {
+                                    let no_face = no_face.clone();
+                                    run(&sc, &h, &b, &a, move |m, base, _| {
+                                        if face::detect(m, &base)?.is_empty() {
+                                            return Err(no_face.into());
+                                        }
+                                        face::restore_faces(m, &base)
+                                    })
+                                },
+                                label = || Text(string_resource(Res::string::ai_faces())),
+                                leading_icon = Some(Rc::new(|| VectorIcon(Icons::Filled::Face(), None, modifier = Modifier.size(18.dp()))) as Rc<dyn Fn()>),
                             );
                         });
                     }

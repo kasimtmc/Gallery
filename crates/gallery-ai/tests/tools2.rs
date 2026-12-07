@@ -119,3 +119,12 @@ fn tools_keep_alpha() {
     check(style::sketch(&m, &img).unwrap(), "sketch");
     check(style::stylize(&m, &img, Style::Mosaic).unwrap(), "style");
 }
+
+/// No face in the picture: restoring says so (an error), it doesn't change anything.
+#[test]
+fn restore_faces_without_a_face_is_an_error() {
+    let Some(m) = models(&[Model::FaceDetect, Model::FaceRestore]) else { return };
+    let img = scene(640, 480);
+    assert!(gallery_ai::face::detect(&m, &img).unwrap().is_empty());
+    assert!(gallery_ai::face::restore_faces(&m, &img).is_err());
+}

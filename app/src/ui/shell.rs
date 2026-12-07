@@ -13,6 +13,7 @@ use std::rc::Rc;
 pub enum Screen {
     Tabs,
     Grid { filter: Filter, title: String },
+    Search,
 }
 
 #[kompozable]
@@ -27,6 +28,19 @@ pub fn Shell(library: Library, on_open: OnOpen) {
         stack.set(s);
     });
     match stack.get().last().cloned() {
+        Some(Screen::Search) => {
+            let back = stack.clone();
+            crate::ui::search::SearchScreen(
+                library.clone(),
+                photo_columns.clone(),
+                on_open.clone(),
+                Rc::new(move || {
+                    let mut s = back.get();
+                    s.pop();
+                    back.set(s);
+                }),
+            );
+        }
         Some(Screen::Grid { filter, title }) => {
             let back = stack.clone();
             let trashed: Rc<Vec<gallery_index::MediaItem>> =
@@ -82,7 +96,32 @@ pub fn Shell(library: Library, on_open: OnOpen) {
                 })
             };
             let tab_bar = tab.clone();
+            let (tab_top, search_stack) = (tab.clone(), stack.clone());
+            let searchable = crate::search::available();
             Scaffold(
+                top_bar = move || {
+                    // the photos' tab: its title and search (when search's models are here)
+                    if tab_top.get() != 0 {
+                        return;
+                    }
+                    let s = search_stack.clone();
+                    TopAppBar(
+                        title = || Text(string_resource(Res::string::tab_photos())),
+                        actions = move || {
+                            if searchable {
+                                let s = s.clone();
+                                IconButton(
+                                    on_click = move || {
+                                        let mut st = s.get();
+                                        st.push(Screen::Search);
+                                        s.set(st);
+                                    },
+                                    content = || VectorIcon(Icons::Filled::Search(), Some(string_resource(Res::string::search()))),
+                                );
+                            }
+                        },
+                    );
+                },
                 bottom_bar = move || {
                     let tab = tab_bar.clone();
                     NavigationBar(content = move || {

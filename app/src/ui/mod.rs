@@ -6,6 +6,7 @@ pub mod info_sheet;
 pub mod labels;
 pub mod photos;
 pub mod root;
+pub mod search;
 pub mod send;
 pub mod shell;
 pub mod editor;

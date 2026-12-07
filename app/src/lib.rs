@@ -5,6 +5,7 @@
 
 pub mod platform;
 pub mod player;
+pub mod search;
 pub mod state;
 pub mod thumbs;
 pub mod ui;

@@ -1,6 +1,6 @@
 [package]
 name = "gallery-ai"
-description = "Gallery's AI photo tools: ONNX Runtime models (background removal, tap to select, object removal), on the device"
+description = "Gallery's AI photo tools: ONNX Runtime models (background removal, selection, object removal, enhancement, colorization, styles, faces, search), on the device"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -8,6 +8,8 @@ publish.workspace = true
 
 [dependencies]
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+# Search's text side: the model's tokenizer.json (pure Rust: fancy-regex, not the C oniguruma).
+tokenizers = { version = "0.22", default-features = false, features = ["fancy-regex"] }
 
 # The desktop: ONNX Runtime's prebuilt library, fetched by ort's build. Android: the app's libonnxruntime.so (the
 # onnxruntime-android AAR in the APK), loaded at run time.

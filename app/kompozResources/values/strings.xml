@@ -137,11 +137,17 @@
     <string name="ai_no_models">The AI models aren\'t on this device yet</string>
     <string name="ai_failed">It didn\'t work: %1$s</string>
     <string name="ai_selection_old">the selection is of the picture before the undo, select again</string>
+    <string name="search">Search</string>
+    <string name="search_hint">Search: cat, seaside, birthday…</string>
+    <string name="search_indexing">Getting to know your photos: %1$d of %2$d</string>
+    <string name="search_nothing">Nothing found</string>
     <string name="ai_enhance">Enhance</string>
     <string name="ai_colorize">Colorize</string>
     <string name="ai_styles">Styles</string>
     <string name="ai_styles_hint">Pick a style</string>
     <string name="ai_sketch">Pencil</string>
+    <string name="ai_faces">Restore faces</string>
+    <string name="ai_no_face">no face found in the photo</string>
     <string name="style_mosaic">Mosaic</string>
     <string name="style_candy">Candy</string>
     <string name="style_rain_princess">Rain princess</string>

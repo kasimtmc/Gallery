@@ -32,7 +32,9 @@ pub fn Root() {
             (b.query_media(true), permission, b.airlink_status())
         })
         .await;
-        library.set(Library { items: Arc::from(items), permission, loaded: true, airlink });
+        let items: Arc<[gallery_index::MediaItem]> = Arc::from(items);
+        crate::search::update(items.clone());
+        library.set(Library { items, permission, loaded: true, airlink });
     });
     // A send through AirLink while it runs (and a few seconds after).
     let transfer = remember(|| mutable_state_of(None::<gallery_index::airlink::Transfer>));

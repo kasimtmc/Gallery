@@ -6,8 +6,10 @@ pub mod brush;
 pub mod colorize;
 pub mod enhance;
 pub mod erase;
+pub mod face;
 mod models;
 mod planes;
+pub mod search;
 pub mod select;
 pub mod style;
 

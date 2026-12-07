@@ -100,6 +100,14 @@ fn load(item: &MediaItem, size: u32) -> ThumbState {
     }
 }
 
+/// The item's thumbnail file at `size` (made now if it isn't yet; on the caller's thread), none if it can't be.
+pub fn thumbnail_file(item: &MediaItem, size: u32) -> Option<PathBuf> {
+    match load(item, size) {
+        ThumbState::Ready(p) => Some(p),
+        _ => None,
+    }
+}
+
 /// Keeps the cache within its cap (once, at start, on a worker).
 pub fn trim_cache() {
     std::thread::spawn(|| {
