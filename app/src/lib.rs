@@ -5,6 +5,7 @@
 
 pub mod downloads;
 pub mod gfonts;
+pub mod layers;
 pub mod perf;
 pub mod pins;
 pub mod places;
@@ -12,6 +13,7 @@ pub mod platform;
 pub mod player;
 pub mod search;
 pub mod state;
+pub mod stickers;
 pub mod thumbs;
 pub mod ui;
 pub mod watermark;

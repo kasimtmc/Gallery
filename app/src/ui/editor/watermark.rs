@@ -4,7 +4,8 @@
 use super::tiles::ACCENT;
 use crate::Res;
 use crate::watermark::designs::{self, Category};
-use crate::watermark::draw::{Scene, draw_fitted};
+use crate::watermark::draw::{Scene, picture_fitted};
+use gallery_edit::layers::Layer;
 use crate::watermark::{Fonts, Info, Lines, lines};
 use ::image::RgbaImage;
 use gallery_edit::History;
@@ -57,15 +58,22 @@ fn category_name(c: Category) -> StringResource {
     }
 }
 
-/// The picture with its watermark, fitted in the space it is given.
+/// The longest side of a layer's picture in the preview.
+pub const PREVIEW_LAYER_SIDE: u32 = 1600;
+
+/// The picture with its layers and watermark, fitted in the space it is given.
 #[kompozable]
-pub fn WatermarkPreview(img: Arc<RgbaImage>, wm: Watermark, ctx: Ctx) {
+pub fn PicturePreview(img: Arc<RgbaImage>, wm: Option<Watermark>, layers: Vec<Layer>, ctx: Ctx) {
     let scene = remember_keyed(Arc::as_ptr(&img) as usize, || Scene::of(&img));
     let Some(scene) = scene else { return };
-    let lines = ctx.lines(&wm.settings);
+    let lines = wm.as_ref().map(|w| ctx.lines(&w.settings)).unwrap_or_default();
+    let _ = crate::layers::version(); // (drawn again as the layers' pictures come in)
     Canvas(
         Modifier.fill_max_size().padding(16.dp()),
-        on_draw = move |scope: &mut DrawScope| draw_fitted(scope, &ctx.measurer, &ctx.fonts, &scene, &lines, &wm),
+        on_draw = move |scope: &mut DrawScope| {
+            let images = |p: &str| crate::layers::bitmap(p, PREVIEW_LAYER_SIDE);
+            picture_fitted(scope, &ctx.measurer, &ctx.fonts, &scene, &lines, wm.as_ref(), &layers, &images)
+        },
     );
 }
 
@@ -187,7 +195,7 @@ fn Sample(small: Option<Scene>, n: u16, settings: Settings, on: bool, ctx: Ctx, 
                 let (ctx, lines, wm) = (ctx.clone(), lines.clone(), wm.clone());
                 Canvas(
                     Modifier.fill_max_size().padding(3.dp()),
-                    on_draw = move |scope: &mut DrawScope| draw_fitted(scope, &ctx.measurer, &ctx.fonts, &scene, &lines, &wm),
+                    on_draw = move |scope: &mut DrawScope| picture_fitted(scope, &ctx.measurer, &ctx.fonts, &scene, &lines, Some(&wm), &[], &|_: &str| None),
                 );
             }
             // the chosen one's pencil: its settings
@@ -255,6 +263,7 @@ pub fn WatermarkSettings(history: MutableState<History>, picture: Option<Arc<Rgb
         return;
     };
     let s = wm.settings.clone();
+    let layers = history.get().shown().layers.clone();
     let picking = remember(|| mutable_state_of(false));
     if picking.get() {
         let (h, p1, p2) = (history.clone(), picking.clone(), picking.clone());
@@ -301,10 +310,10 @@ pub fn WatermarkSettings(history: MutableState<History>, picture: Option<Arc<Rgb
                 modifier = Modifier.fill_max_width().weight(0.42),
                 content_alignment = Alignment::Center,
                 content = {
-                    let (picture, wm, ctx) = (picture.clone(), wm.clone(), ctx.clone());
+                    let (picture, wm, ctx, layers) = (picture.clone(), wm.clone(), ctx.clone(), layers.clone());
                     move || {
                         if let Some(img) = picture.clone() {
-                            WatermarkPreview(img, wm.clone(), ctx.clone());
+                            PicturePreview(img, Some(wm.clone()), layers.clone(), ctx.clone());
                         }
                     }
                 },

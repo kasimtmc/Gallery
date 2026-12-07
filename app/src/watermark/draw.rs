@@ -32,7 +32,7 @@ impl Scene {
         Some(Scene { photo, tiny, average })
     }
 
-    fn size(&self) -> (f32, f32) {
+    pub fn size(&self) -> (f32, f32) {
         (self.photo.width() as f32, self.photo.height() as f32)
     }
 }
@@ -378,7 +378,15 @@ fn ornaments(scope: &mut DrawScope, kind: Ornament, f: &Frame, accent: Color, se
 }
 
 /// Draws `wm` over the scene's photo, in the frame's px (the scope's origin its top left).
-pub fn draw(scope: &mut DrawScope, measurer: &TextMeasurer, fonts: &Fonts, scene: &Scene, lines: &Lines, wm: &Watermark) {
+pub fn draw(
+    scope: &mut DrawScope,
+    measurer: &TextMeasurer,
+    fonts: &Fonts,
+    scene: &Scene,
+    lines: &Lines,
+    wm: &Watermark,
+    after_photo: &mut dyn FnMut(&mut DrawScope, &Frame),
+) {
     let Some(d) = super::designs::design(wm.design) else { return };
     let s = &wm.settings;
     let (pw, ph) = scene.size();
@@ -407,6 +415,7 @@ pub fn draw(scope: &mut DrawScope, measurer: &TextMeasurer, fonts: &Fonts, scene
         dst_offset = IntOffset::new(f.x.round() as i32, f.y.round() as i32),
         dst_size = IntSize::new(f.w.round() as i32, f.h.round() as i32),
     ));
+    after_photo(scope, &f);
     let pad = 0.045 * u;
     // the margin under the photo: its top and middle
     let below_top = f.y + f.h;
@@ -644,13 +653,58 @@ pub fn draw(scope: &mut DrawScope, measurer: &TextMeasurer, fonts: &Fonts, scene
     }
 }
 
-/// [`draw`] fitted into the scope (scaled down, centred): for the preview and the strip's samples.
-pub fn draw_fitted(scope: &mut DrawScope, measurer: &TextMeasurer, fonts: &Fonts, scene: &Scene, lines: &Lines, wm: &Watermark) {
-    let Some(d) = super::designs::design(wm.design) else { return };
-    let (pw, ph) = scene.size();
-    let f = frame(&d, &wm.settings, pw, ph);
-    let size = scope.size();
+/// The whole picture's frame: the watermark's, or the photo's own.
+pub fn frame_of(wm: Option<&Watermark>, pw: f32, ph: f32) -> Frame {
+    match wm.and_then(|w| super::designs::design(w.design).map(|d| (d, w))) {
+        Some((d, w)) => frame(&d, &w.settings, pw, ph),
+        None => Frame { width: pw, height: ph, x: 0.0, y: 0.0, w: pw, h: ph },
+    }
+}
+
+/// The photo with its layers and its watermark (either may be none), in the frame's px.
+#[allow(clippy::too_many_arguments)]
+pub fn picture(
+    scope: &mut DrawScope,
+    measurer: &TextMeasurer,
+    fonts: &Fonts,
+    scene: &Scene,
+    lines: &Lines,
+    wm: Option<&Watermark>,
+    layers: &[gallery_edit::layers::Layer],
+    images: &dyn Fn(&str) -> Option<ImageBitmap>,
+) {
+    let look = crate::layers::draw::Look { measurer, fonts, images };
+    let mut on_photo = |s: &mut DrawScope, f: &Frame| crate::layers::draw::draw_layers(s, &look, layers, f.x, f.y, f.w, f.h);
+    match wm {
+        Some(wm) if super::designs::design(wm.design).is_some() => draw(scope, measurer, fonts, scene, lines, wm, &mut on_photo),
+        _ => {
+            let (pw, ph) = scene.size();
+            named_args!(scope.draw_image_rect(&scene.photo, dst_size = IntSize::new(pw.round() as i32, ph.round() as i32)));
+            on_photo(scope, &Frame { width: pw, height: ph, x: 0.0, y: 0.0, w: pw, h: ph });
+        }
+    }
+}
+
+/// How a frame fits a space `size`: its scale and offset (centred).
+pub fn fit(f: &Frame, size: Size) -> (f32, f32, f32) {
     let k = (size.width / f.width).min(size.height / f.height);
-    let (dx, dy) = ((size.width - f.width * k) / 2.0, (size.height - f.height * k) / 2.0);
-    scope.translate_with(dx, dy, |s| s.scale_with(k, k, Offset::Zero, |s| draw(s, measurer, fonts, scene, lines, wm)));
+    (k, (size.width - f.width * k) / 2.0, (size.height - f.height * k) / 2.0)
+}
+
+/// [`picture`] fitted into the scope (scaled down, centred): for the preview and the strip's samples.
+#[allow(clippy::too_many_arguments)]
+pub fn picture_fitted(
+    scope: &mut DrawScope,
+    measurer: &TextMeasurer,
+    fonts: &Fonts,
+    scene: &Scene,
+    lines: &Lines,
+    wm: Option<&Watermark>,
+    layers: &[gallery_edit::layers::Layer],
+    images: &dyn Fn(&str) -> Option<ImageBitmap>,
+) {
+    let (pw, ph) = scene.size();
+    let f = frame_of(wm, pw, ph);
+    let (k, dx, dy) = fit(&f, scope.size());
+    scope.translate_with(dx, dy, |s| s.scale_with(k, k, Offset::Zero, |s| picture(s, measurer, fonts, scene, lines, wm, layers, images)));
 }

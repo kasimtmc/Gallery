@@ -196,6 +196,7 @@ pub fn Root() {
         let close = editing.clone();
         Over(Rc::new(move || {
             let close = close.clone();
+            let items = library.get().items.clone();
             let on_close: Rc<dyn Fn()> = Rc::new({
                 let close = close.clone();
                 move || close.set(None)
@@ -204,7 +205,7 @@ pub fn Root() {
             if item.kind == gallery_index::MediaKind::Video {
                 crate::ui::video_editor::VideoEditor(item.clone(), on_close);
             } else {
-                MaterialTheme(color_scheme = dark_color_scheme(), content = || Editor(item.clone(), on_close.clone()));
+                MaterialTheme(color_scheme = dark_color_scheme(), content = || Editor(item.clone(), items.clone(), on_close.clone()));
             }
         }));
     }

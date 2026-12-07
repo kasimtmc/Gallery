@@ -541,9 +541,16 @@ object GalleryBridge {
         pendingOverwrite = null
         if (!ok) return false
         return try {
-            activity.contentResolver.openOutputStream(contentUri(id, false), "wt")!!.use { out ->
+            val uri = contentUri(id, false)
+            activity.contentResolver.openOutputStream(uri, "wt")!!.use { out ->
                 File(path).inputStream().use { it.copyTo(out) }
             }
+            // MediaStore keeps the old change time and size until the file is scanned again: the library (and its
+            // covers, made per change time) would show the old picture
+            val file = activity.contentResolver.query(uri, arrayOf(MediaStore.MediaColumns.DATA), null, null, null)?.use { c ->
+                if (c.moveToFirst()) c.getString(0) else null
+            }
+            if (file != null) android.media.MediaScannerConnection.scanFile(activity, arrayOf(file), null, null)
             true
         } catch (e: Exception) { false }
     }

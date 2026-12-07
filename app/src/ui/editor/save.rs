@@ -1,59 +1,72 @@
-//! Saving a watermarked edit: the watermark drawn with KompozR off screen over the rendered picture, its pixels read
-//! back for writing.
+//! Saving an edit with layers or a watermark: the edit rendered at full size, its layers and watermark drawn over it
+//! with KompozR off screen (in tiles where it is bigger than the GPU's textures), written by KompozR as a JPEG with
+//! the photo's EXIF (marked upright: its pixels were turned as it said).
 
 use super::watermark::Ctx;
 use crate::platform::log;
-use crate::watermark::designs::design;
-use crate::watermark::draw::{Scene, draw, frame};
-use ::image::{RgbaImage, imageops};
+use crate::watermark::draw::{Scene, frame_of, picture};
+use ::image::RgbaImage;
 use gallery_edit::Watermark;
+use gallery_edit::layers::Layer;
+use kompoz::graphics::{ExifOrientation, JpegOptions, exif_with_orientation, read_exif};
 use kompoz::prelude::*;
 use kompoz::ui::draw::{Canvas as DrawCanvas, DrawScope};
 
-/// The longest side the edit is rendered at before its watermark is drawn.
-pub const MAX_SIDE: u32 = 3600;
-/// The longest side KompozR draws off screen today (full size once it draws past that).
-const MAX_FRAME: f32 = 4096.0;
+/// JPEG quality of a saved edit.
+const QUALITY: i32 = 92;
 
-/// `img` with `wm` drawn on it (its frame around it), or none if it couldn't be drawn. On the UI thread.
-pub fn draw_watermarked(img: &RgbaImage, wm: &Watermark, ctx: &Ctx) -> Option<RgbaImage> {
-    let Some(d) = design(wm.design) else {
-        log(&format!("watermark: no design {}", wm.design));
-        return None;
-    };
-    // (a frame that would come out past what can be drawn: the picture made smaller for it)
-    let f = frame(&d, &wm.settings, img.width() as f32, img.height() as f32);
-    let over = f.width.max(f.height) / MAX_FRAME;
-    let resized;
-    let img = if over > 1.0 {
-        let (w, h) = ((img.width() as f32 / over).floor() as u32, (img.height() as f32 / over).floor() as u32);
-        resized = imageops::resize(img, w.max(1), h.max(1), imageops::FilterType::Triangle);
-        &resized
-    } else {
-        img
-    };
+/// The longest side a layer's picture is read at for saving.
+pub const LAYER_SIDE: u32 = 3600;
+/// Reads the layers' pictures for saving (in the background, before [`draw_over`]).
+pub fn read_layers(layers: &[Layer]) {
+    for l in layers {
+        if let gallery_edit::layers::Content::Photo { path, .. } | gallery_edit::layers::Content::Cutout { path } = &l.content
+            && let Some(img) = crate::layers::read(path, LAYER_SIDE)
+        {
+            crate::layers::keep(path, LAYER_SIDE, img);
+        }
+    }
+}
+
+/// `img` with its layers and watermark drawn on it (the frame around it), its pixels read back; none if it couldn't
+/// be drawn. On the UI thread, the layers' pictures read first.
+pub fn draw_over(img: &RgbaImage, wm: Option<&Watermark>, layers: &[Layer], ctx: &Ctx) -> Option<ImageBitmap> {
     let Some(scene) = Scene::of(img) else {
-        log("watermark: the picture couldn't be made a bitmap");
+        log("saving: the picture couldn't be made a bitmap");
         return None;
     };
-    let f = frame(&d, &wm.settings, img.width() as f32, img.height() as f32);
+    let f = frame_of(wm, img.width() as f32, img.height() as f32);
     let (w, h) = (f.width.floor() as i32, f.height.floor() as i32);
     let Some(bitmap) = ImageBitmap::try_new(w, h, ImageBitmapConfig::Argb8888, true, &kompoz::graphics::colorspace::ColorSpaces::Srgb) else {
-        log(&format!("watermark: no bitmap of {w}x{h}"));
+        log(&format!("saving: no bitmap of {w}x{h}"));
         return None;
     };
-    let lines = ctx.lines(&wm.settings);
+    let lines = wm.map(|w| ctx.lines(&w.settings)).unwrap_or_default();
     {
         let mut canvas = DrawCanvas::from_image(&bitmap);
         let mut scope = DrawScope::over_canvas(&mut canvas, Size::new(w as f32, h as f32), LayoutDirection::Ltr, Density { density: 1.0, font_scale: 1.0 });
-        draw(&mut scope, &ctx.measurer, &ctx.fonts, &scene, &lines, wm);
+        let images = |p: &str| crate::layers::bitmap(p, LAYER_SIDE);
+        picture(&mut scope, &ctx.measurer, &ctx.fonts, &scene, &lines, wm, layers, &images);
     }
+    // (read back here, where the renderer is: writing it can go elsewhere then)
     let pixels = bitmap.pixels();
-    let opaque = pixels.as_chunks::<4>().0.iter().take(4096).filter(|p| p[3] == 255).count();
-    log(&format!("watermark: drew {w}x{h}, {} bytes, {opaque} of the first 4096 pixels opaque", pixels.len()));
-    let out = RgbaImage::from_raw(w as u32, h as u32, pixels.as_ref().clone());
-    if out.is_none() {
-        log("watermark: the pixels read back aren't the bitmap's size");
+    log(&format!("saving: drew {w}x{h}, {} bytes", pixels.len()));
+    Some(bitmap)
+}
+
+/// Writes a drawn picture to `out`: a JPEG with `exif_from`'s EXIF (upright), or a PNG where it has see-through
+/// parts (a cut-out's).
+pub fn write(bitmap: &ImageBitmap, exif_from: &std::path::Path, out: &std::path::Path) -> bool {
+    let pixels = bitmap.pixels();
+    if pixels.as_chunks::<4>().0.iter().any(|p| p[3] < 255) {
+        let Some(img) = RgbaImage::from_raw(bitmap.width() as u32, bitmap.height() as u32, pixels.as_ref().clone()) else { return false };
+        return gallery_edit::write_image(img, exif_from, out).is_ok();
     }
-    out
+    let exif = std::fs::read(exif_from).ok().and_then(|b| read_exif(&b)).and_then(|e| exif_with_orientation(&e, ExifOrientation::NORMAL));
+    let Some(jpeg) = bitmap.encode_jpeg(&JpegOptions::new(QUALITY).with_exif(exif)) else {
+        log("saving: the JPEG couldn't be made");
+        return false;
+    };
+    let tmp = out.with_extension("part");
+    std::fs::write(&tmp, jpeg).is_ok() && std::fs::rename(&tmp, out).is_ok()
 }

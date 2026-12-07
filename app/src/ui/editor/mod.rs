@@ -6,7 +6,9 @@ mod ai;
 mod crop;
 pub(crate) mod filters;
 mod font_picker;
+mod layers;
 mod save;
+mod sticker_page;
 mod watermark;
 pub mod tiles;
 
@@ -28,6 +30,7 @@ pub enum Tab {
     Crop,
     Adjust,
     Filters,
+    Layers,
     Watermark,
     Ai,
 }
@@ -85,7 +88,7 @@ fn temp_file(png: bool) -> PathBuf {
 }
 
 #[kompozable]
-pub fn Editor(item: MediaItem, on_close: Rc<dyn Fn()>) {
+pub fn Editor(item: MediaItem, items: Arc<[MediaItem]>, on_close: Rc<dyn Fn()>) {
     let bases = remember_keyed(item.id, || mutable_state_of(Bases::default()));
     let path = item.path.clone();
     LaunchedEffect(item.id, async {
@@ -110,12 +113,15 @@ pub fn Editor(item: MediaItem, on_close: Rc<dyn Fn()>) {
     let saving = remember(|| mutable_state_of(Saving::No));
     let wm_ctx = watermark::remember_ctx(item.clone());
     let wm_editing = remember(|| mutable_state_of(false));
+    let layer_ui = layers::remember_layer_ui();
+    let page_scope = remember_coroutine_scope();
     // What the preview shows: the crop tab shows the whole (turned) picture with the crop's frame over it.
     let shown = {
         let mut s = history.get().shown().clone();
         if tab.get() == Tab::Crop {
             s.crop = None;
             s.watermark = None;
+            s.layers.clear();
         }
         if tab.get() == Tab::Ai {
             // (the AI tools work on the base itself: no crop, turn or color over it, taps land where they look)
@@ -172,23 +178,21 @@ pub fn Editor(item: MediaItem, on_close: Rc<dyn Fn()>) {
             scope.launch(async move {
                 let src = PathBuf::from(&scope_item.path);
                 let tmp = temp_file(png);
-                let written = if let Some(wm) = stack.watermark.clone() {
+                let written = if stack.watermark.is_some() || !stack.layers.is_empty() {
+                    let (wm, layers) = (stack.watermark.clone(), stack.layers.clone());
                     // the edit rendered aside, the watermark drawn over it here (KompozR draws on this thread), then
                     // written with the photo's EXIF
-                    let plain = gallery_edit::EditStack { watermark: None, ..stack.clone() };
-                    let rendered = with_context_background(Dispatchers::IO, move || async move { render(&base, &plain, Some(save::MAX_SIDE)) }).await;
-                    match save::draw_watermarked(&rendered, &wm, &wm_ctx) {
-                        Some(img) => with_context_background(Dispatchers::IO, {
+                    let plain = gallery_edit::EditStack { watermark: None, layers: Vec::new(), ..stack.clone() };
+                    let read = layers.clone();
+                    let rendered = with_context_background(Dispatchers::IO, move || async move {
+                        save::read_layers(&read);
+                        render(&base, &plain, None)
+                    })
+                    .await;
+                    match save::draw_over(&rendered, wm.as_ref(), &layers, &wm_ctx) {
+                        Some(bitmap) => with_context_background(Dispatchers::IO, {
                             let (tmp, src) = (tmp.clone(), src.clone());
-                            move || async move {
-                                match gallery_edit::write_image(img, &src, &tmp) {
-                                    Ok(()) => true,
-                                    Err(e) => {
-                                        crate::platform::log(&format!("watermark: writing failed: {e}"));
-                                        false
-                                    }
-                                }
-                            }
+                            move || async move { save::write(&bitmap, &src, &tmp) }
                         })
                         .await,
                         None => false,
@@ -221,6 +225,10 @@ pub fn Editor(item: MediaItem, on_close: Rc<dyn Fn()>) {
                 watermark::WatermarkSettings(history.clone(), rendered.get().or(source.clone()), wm_ctx.clone(), wm_editing.clone());
                 return;
             }
+            if layer_ui.page.get() != layers::Page::None {
+                layers::LayersPage(history.clone(), layer_ui.clone(), items.clone(), wm_ctx.clone(), page_scope.clone());
+                return;
+            }
             TopBar(history.clone(), leave.clone(), save.clone(), saving.get() == Saving::Busy);
             Box(
                 modifier = Modifier.fill_max_width().weight(1.0),
@@ -228,10 +236,19 @@ pub fn Editor(item: MediaItem, on_close: Rc<dyn Fn()>) {
                 content = || {
                     let original = bases.get().preview(0);
                     let picture = if comparing.get() { original } else { rendered.get().or(source.clone()) };
-                    match (picture.clone(), shown.watermark.clone()) {
-                        (Some(img), Some(wm)) if !comparing.get() => watermark::WatermarkPreview(img, wm, wm_ctx.clone()),
+                    let over = shown.watermark.is_some() || !shown.layers.is_empty();
+                    match (picture.clone(), over) {
+                        (Some(img), true) if !comparing.get() => {
+                            watermark::PicturePreview(img, shown.watermark.clone(), shown.layers.clone(), wm_ctx.clone())
+                        }
                         (Some(img), _) => Preview(img),
                         _ => IndeterminateCircularProgressIndicator(),
+                    }
+                    if tab.get() == Tab::Layers
+                        && !comparing.get()
+                        && let Some(img) = rendered.get().or(source.clone())
+                    {
+                        layers::LayersOverlay(history.clone(), layer_ui.clone(), (img.width(), img.height()), shown.watermark.clone(), wm_ctx.clone());
                     }
                     if tab.get() == Tab::Crop
                         && let Some(img) = rendered.get()
@@ -272,6 +289,7 @@ pub fn Editor(item: MediaItem, on_close: Rc<dyn Fn()>) {
                 Tab::Crop => crop::CropTools(history.clone(), source.clone().map(|s| (s.width(), s.height()))),
                 Tab::Adjust => adjust::AdjustTools(history.clone()),
                 Tab::Filters => filters::FilterTools(history.clone(), source.clone()),
+                Tab::Layers => layers::LayersTools(history.clone(), layer_ui.clone()),
                 Tab::Watermark => watermark::WatermarkTools(history.clone(), rendered.get().or(source.clone()), wm_ctx.clone(), wm_editing.clone()),
                 Tab::Ai => ai::AiTools(history.clone(), bases.clone(), ai.clone()),
             }
@@ -384,7 +402,7 @@ fn TopBar(history: MutableState<History>, on_close: Rc<dyn Fn()>, on_save: Rc<dy
 }
 
 /// The sections, in the order they are shown.
-const TABS: [Tab; 5] = [Tab::Ai, Tab::Crop, Tab::Adjust, Tab::Filters, Tab::Watermark];
+const TABS: [Tab; 6] = [Tab::Ai, Tab::Crop, Tab::Adjust, Tab::Filters, Tab::Layers, Tab::Watermark];
 
 #[kompozable]
 fn Tabs(tab: MutableState<Tab>) {
@@ -396,6 +414,7 @@ fn Tabs(tab: MutableState<Tab>) {
                 Tab::Crop => Res::string::tab_crop(),
                 Tab::Adjust => Res::string::tab_adjust(),
                 Tab::Filters => Res::string::tab_filters(),
+                Tab::Layers => Res::string::tab_layers(),
                 Tab::Watermark => Res::string::tab_watermark(),
             })
         })
