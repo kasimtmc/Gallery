@@ -113,7 +113,10 @@ object GalleryBridge {
         val prefs = activity.getSharedPreferences("gallery", android.content.Context.MODE_PRIVATE)
         if (prefs.getBoolean("asked_location", false)) return
         prefs.edit().putBoolean("asked_location", true).apply()
-        activity.runOnUiThread { activity.requestPermissions(arrayOf(Manifest.permission.ACCESS_MEDIA_LOCATION), 2) }
+        activity.runOnUiThread {
+            opensSystemScreen(true)
+            activity.requestPermissions(arrayOf(Manifest.permission.ACCESS_MEDIA_LOCATION), 2)
+        }
     }
 
     /** A video's place as its container says it ("+41.0123+028.9876/"): "lat,lon", or empty. */
@@ -159,7 +162,10 @@ object GalleryBridge {
                 Manifest.permission.READ_MEDIA_VIDEO, Manifest.permission.ACCESS_MEDIA_LOCATION)
             else -> arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.ACCESS_MEDIA_LOCATION)
         }
-        activity.runOnUiThread { activity.requestPermissions(wanted, 1) }
+        activity.runOnUiThread {
+            opensSystemScreen(true)
+            activity.requestPermissions(wanted, 1)
+        }
     }
 
     // ---- the library ----
@@ -583,6 +589,25 @@ object GalleryBridge {
         }
     }
 
+    private var systemScreen = false
+
+    /**
+     * Gallery opens something of the system's over itself (a delete's question, the share sheet, a permission): it
+     * stays readable under it, so its picture among the recent apps is left out instead of blurred (Android 13+).
+     */
+    fun opensSystemScreen(opens: Boolean) {
+        systemScreen = opens
+        if (android.os.Build.VERSION.SDK_INT >= 33) activity.setRecentsScreenshotEnabled(!opens)
+    }
+
+    /** Gallery is the app in front, or no longer is. */
+    fun frontChanged(front: Boolean) {
+        if (::activity.isInitialized) nativeFrontChanged(front)
+    }
+
+    /** Whether Gallery left the front for something it opened itself. */
+    fun isSystemScreenOpen(): Boolean = systemScreen
+
     /** No screenshots of the window, nor its picture among the recent apps, while `secure`. */
     fun setSecure(secure: Boolean) {
         activity.runOnUiThread {
@@ -939,6 +964,7 @@ object GalleryBridge {
 
     @JvmStatic private external fun nativeInit(bridge: GalleryBridge)
     @JvmStatic private external fun nativeMediaChanged()
+    @JvmStatic private external fun nativeFrontChanged(front: Boolean)
     @JvmStatic private external fun nativeRequestResult(requestCode: Int, ok: Boolean)
     @JvmStatic private external fun nativeOpenMedia(id: Long)
     @JvmStatic private external fun nativeOpenFile(path: ByteArray, mime: ByteArray)

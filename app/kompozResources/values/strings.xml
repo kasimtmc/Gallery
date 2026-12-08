@@ -354,6 +354,8 @@
     <string name="settings_features">Features</string>
     <string name="settings_columns">Columns</string>
     <string name="settings_columns_info">How the grids open; a pinch changes them until the app closes</string>
+    <string name="settings_blur_recents">Blurred among recent apps</string>
+    <string name="settings_blur_recents_info">What Gallery shows can't be seen while switching apps</string>
     <string name="settings_memories">Memories</string>
     <string name="settings_memories_info">This day in other years and trips, in Albums</string>
     <string name="settings_hidden">Hidden albums</string>

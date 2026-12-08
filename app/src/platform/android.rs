@@ -283,6 +283,10 @@ impl Bridge for Android {
         });
     }
 
+    fn system_screen_open(&self) -> bool {
+        self.call(c"isSystemScreenOpen", c"()Z", |env, obj, m| Some(env.call_boolean(obj, m, &[]))).unwrap_or(false)
+    }
+
     fn set_secure(&self, secure: bool) {
         self.call(c"setSecure", c"(Z)V", |env, obj, m| env.call_void(obj, m, &[jvalue::from(secure)]).then_some(()));
     }
@@ -409,6 +413,11 @@ pub extern "system" fn Java_com_plyg_airgallery_GalleryBridge_nativeInit(env: *m
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_plyg_airgallery_GalleryBridge_nativeMediaChanged(_: *mut JNIEnv, _: jclass) {
     super::media_changed();
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_plyg_airgallery_GalleryBridge_nativeFrontChanged(_: *mut JNIEnv, _: jclass, front: u8) {
+    crate::ui::privacy::front_changed(front != 0);
 }
 
 #[unsafe(no_mangle)]

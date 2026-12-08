@@ -8,6 +8,7 @@ pub mod info_sheet;
 pub mod labels;
 pub mod models;
 pub mod photos;
+pub mod privacy;
 pub mod root;
 pub mod search;
 pub mod send;

@@ -109,6 +109,11 @@ pub trait Bridge: Send + Sync {
     }
     /// The window kept out of screenshots and of the recent apps' pictures, or not.
     fn set_secure(&self, _secure: bool) {}
+    /// Whether Gallery left the front for something of the system's it opened itself (a delete's question, the share
+    /// sheet, a permission).
+    fn system_screen_open(&self) -> bool {
+        false
+    }
     /// The system's "use as" (wallpaper, contact photo…) for a photo.
     fn set_as(&self, _item: &MediaItem) {}
 

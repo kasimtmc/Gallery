@@ -92,6 +92,12 @@ fn MainPage(page: MutableState<Page>) {
         s.system_colors,
         Rc::new(|v| settings::change(|s| s.system_colors = v)),
     );
+    Toggle(
+        string_resource(Res::string::settings_blur_recents()),
+        string_resource(Res::string::settings_blur_recents_info()),
+        s.blur_recents,
+        Rc::new(|v| settings::change(|s| s.blur_recents = v)),
+    );
     Heading(string_resource(Res::string::settings_features()));
     for (to, title, info) in [
         (Page::Grid, Res::string::settings_grid(), Res::string::settings_grid_info()),

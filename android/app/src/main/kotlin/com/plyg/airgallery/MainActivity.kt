@@ -1,6 +1,7 @@
 package com.plyg.airgallery
 
 import android.content.Intent
+import android.content.IntentSender
 import android.os.Bundle
 import dev.kompozr.KompozActivity
 
@@ -29,8 +30,31 @@ class MainActivity : KompozActivity() {
         GalleryBridge.permissionsResult()
     }
 
+    // (every startActivity comes through these two)
+    @Deprecated("Activity's own result path (KompozActivity is a plain Activity)")
+    override fun startActivityForResult(intent: Intent, requestCode: Int, options: Bundle?) {
+        GalleryBridge.opensSystemScreen(true)
+        @Suppress("DEPRECATION") super.startActivityForResult(intent, requestCode, options)
+    }
+
+    @Deprecated("Activity's own result path (KompozActivity is a plain Activity)")
+    override fun startIntentSenderForResult(
+        intent: IntentSender, requestCode: Int, fillInIntent: Intent?, flagsMask: Int, flagsValues: Int, extraFlags: Int, options: Bundle?,
+    ) {
+        GalleryBridge.opensSystemScreen(true)
+        @Suppress("DEPRECATION") super.startIntentSenderForResult(intent, requestCode, fillInIntent, flagsMask, flagsValues, extraFlags, options)
+    }
+
+    // A swipe to the recent apps pauses the activity about a second later, right before it is stopped: too late to draw
+    // anything. This comes as the swipe starts. (In a split screen it only means the other app was touched.)
+    override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
+        super.onTopResumedActivityChanged(isTopResumedActivity)
+        if (isTopResumedActivity || !isInMultiWindowMode) GalleryBridge.frontChanged(isTopResumedActivity)
+    }
+
     override fun onResume() {
         super.onResume()
+        GalleryBridge.opensSystemScreen(false)
         // A permission changed in the system's settings while away: the library is read again.
         GalleryBridge.resumed()
     }

@@ -46,7 +46,7 @@ pub fn App() {
         (false, false) => light_color_scheme(),
     };
     MaterialTheme(color_scheme = scheme, content = move || {
-        Surface(modifier = Modifier.fill_max_size(), content = move || ui::root::Root());
+        Surface(modifier = Modifier.fill_max_size(), content = move || ui::privacy::Private(std::rc::Rc::new(|| ui::root::Root())));
     });
 }
 

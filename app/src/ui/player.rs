@@ -596,6 +596,10 @@ fn Controls(
 /// Where a player's mpv draws: a surface of its own under the composable (what is over it shows through its hole).
 #[kompozable]
 pub fn VideoSurface(player: Rc<Player>, modifier: Modifier) {
+    DisposableEffect((), || {
+        super::privacy::surfaces(1);
+        on_dispose(|| super::privacy::surfaces(-1))
+    });
     AndroidExternalSurface(
         modifier = modifier,
         on_init = move |scope| {

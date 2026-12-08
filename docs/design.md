@@ -167,6 +167,13 @@ It locks again when the app leaves the screen. What was open stays under the loc
 While the area is open the window is `FLAG_SECURE`, and behind the lock AirLink's fling gets nothing. If the lock is on
 but there is nothing to ask for (no PIN yet, or the phone's lock was removed), the area opens and says so.
 
+Outside the area the app is only blurred and darkened as it leaves the front (`ui/privacy.rs`, a setting, on by
+default), so the recent apps show nothing readable and screenshots still work. A video on mpv is covered in black instead:
+mpv draws on a surface no blur reaches. Under what Gallery opens itself (the share sheet, a delete's question) it stays
+readable, and on Android 13+ the system keeps no picture of it meanwhile. The moment is
+`onTopResumedActivityChanged`: after a swipe, `onPause` comes a second late and right before the stop. A floating
+window over Gallery looks the same at first, so the blur goes after 3 s if Gallery is still running.
+
 The lock guards the area in Gallery, not the files. A second switch, off by default, encrypts the files too, so other
 apps no longer see them (`safe.rs`, `crates/gallery-vault`):
 - **The store.** One file per photo or video in the app's own `noBackupFilesDir`: ChaCha20-Poly1305 in 64 KiB pieces,
