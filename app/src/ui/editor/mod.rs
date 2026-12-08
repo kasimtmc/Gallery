@@ -232,6 +232,8 @@ pub fn Editor(item: MediaItem, items: Arc<[MediaItem]>, on_close: Rc<dyn Fn()>) 
                 } else if over && !png {
                     bridge().overwrite(&item, &tmp); // (the answer: set_on_request_result above)
                 } else if bridge().save_copy(&item, &tmp, &copy_name(&item.path, png)).is_some() {
+                    // (a deleted copy's name is used again: the loader would show that one's picture)
+                    kompoz::coil::clear_image_cache();
                     close();
                 } else {
                     crate::platform::log("saving: the copy couldn't be added to the library");

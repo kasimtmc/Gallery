@@ -18,7 +18,7 @@ pub mod video;
 pub mod warp;
 pub mod watermark;
 
-pub use export::{Error, QUALITY, export, export_image, has_clear_parts, load_oriented, read_orientation, write_image};
+pub use export::{Error, QUALITY, export, export_image, has_clear_parts, load_oriented, read_orientation, without_thumbnail, write_image};
 pub use crop::{Corner, centered_crop, move_corner, move_crop};
 pub use geometry::straighten_scale;
 pub use history::History;

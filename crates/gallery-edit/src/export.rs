@@ -26,32 +26,94 @@ fn exif_of(path: &Path) -> Option<img_parts::Bytes> {
     Jpeg::from_bytes(bytes.into()).ok()?.exif()
 }
 
-/// The orientation tag (0x0112) of IFD0 in raw EXIF (TIFF) bytes: its value's offset and byte order.
-fn orientation_at(tiff: &[u8]) -> Option<(usize, bool)> {
-    let le = match tiff.get(0..2)? {
-        b"II" => true,
-        b"MM" => false,
-        _ => return None,
-    };
-    let u16_at = |o: usize| -> Option<u16> {
-        let b = tiff.get(o..o + 2)?;
-        Some(if le { u16::from_le_bytes([b[0], b[1]]) } else { u16::from_be_bytes([b[0], b[1]]) })
-    };
-    let u32_at = |o: usize| -> Option<u32> {
-        let b = tiff.get(o..o + 4)?;
-        Some(if le { u32::from_le_bytes([b[0], b[1], b[2], b[3]]) } else { u32::from_be_bytes([b[0], b[1], b[2], b[3]]) })
-    };
-    let ifd = u32_at(4)? as usize;
-    let n = u16_at(ifd)? as usize;
-    (0..n).map(|i| ifd + 2 + i * 12).find(|&e| u16_at(e) == Some(0x0112)).map(|e| (e + 8, le))
+/// Raw EXIF (TIFF) bytes read and changed in place.
+struct Tiff<'a> {
+    bytes: &'a mut [u8],
+    le: bool,
+}
+
+impl Tiff<'_> {
+    fn new(bytes: &mut [u8]) -> Option<Tiff<'_>> {
+        let le = match bytes.get(0..2)? {
+            b"II" => true,
+            b"MM" => false,
+            _ => return None,
+        };
+        Some(Tiff { bytes, le })
+    }
+
+    fn u16(&self, at: usize) -> Option<u16> {
+        let b = self.bytes.get(at..at + 2)?.try_into().ok()?;
+        Some(if self.le { u16::from_le_bytes(b) } else { u16::from_be_bytes(b) })
+    }
+
+    fn u32(&self, at: usize) -> Option<u32> {
+        let b = self.bytes.get(at..at + 4)?.try_into().ok()?;
+        Some(if self.le { u32::from_le_bytes(b) } else { u32::from_be_bytes(b) })
+    }
+
+    /// Where `tag`'s entry is in the directory at `ifd`.
+    fn entry(&self, ifd: usize, tag: u16) -> Option<usize> {
+        let n = self.u16(ifd)? as usize;
+        (0..n).map(|i| ifd + 2 + i * 12).find(|&e| self.u16(e) == Some(tag))
+    }
+
+    /// An entry's one number (a SHORT or a LONG).
+    fn number(&self, entry: usize) -> Option<u32> {
+        if self.u16(entry + 2)? == 3 { self.u16(entry + 8).map(u32::from) } else { self.u32(entry + 8) }
+    }
+
+    /// The orientation tag, if there is one, set to upright.
+    fn set_upright(&mut self) -> Option<()> {
+        let e = self.entry(self.u32(4)? as usize, 0x0112)?;
+        // (as a SHORT whatever it was: some cameras write a LONG)
+        let short = |v: u16| if self.le { v.to_le_bytes() } else { v.to_be_bytes() };
+        let (kind, one) = (short(3), short(1));
+        let field = self.bytes.get_mut(e + 2..e + 12)?;
+        field[..2].copy_from_slice(&kind);
+        field[6..8].copy_from_slice(&one);
+        field[8..].fill(0);
+        Some(())
+    }
+
+    /// The small picture in it (the second directory's) blanked and no longer pointed to.
+    fn drop_thumbnail(&mut self) -> Option<()> {
+        let first = self.u32(4)? as usize;
+        let link = first + 2 + self.u16(first)? as usize * 12;
+        let second = self.u32(link)? as usize;
+        if second == 0 {
+            return None;
+        }
+        self.bytes.get_mut(link..link + 4)?.fill(0);
+        // (a JPEG's place and length, or plain pixels')
+        for (at, len) in [(0x0201, 0x0202), (0x0111, 0x0117)] {
+            if let (Some(a), Some(l)) = (self.entry(second, at), self.entry(second, len))
+                && let (Some(a), Some(l)) = (self.number(a), self.number(l))
+            {
+                let (a, end) = (a as usize, (a as usize).saturating_add(l as usize).min(self.bytes.len()));
+                if a >= 8 && a < end {
+                    self.bytes[a..end].fill(0);
+                }
+            }
+        }
+        Some(())
+    }
+}
+
+/// A photo's EXIF without its thumbnail, for an edit of it: Android shows that small picture where there is one, so the
+/// edit would look unedited, and it would give away what was cropped or blurred.
+pub fn without_thumbnail(mut exif: Vec<u8>) -> Vec<u8> {
+    if let Some(mut t) = Tiff::new(&mut exif) {
+        t.drop_thumbnail();
+    }
+    exif
 }
 
 /// The orientation a JPEG says (None: no EXIF or no tag).
 pub fn read_orientation(path: &Path) -> Option<u16> {
-    let exif = exif_of(path)?;
-    let (at, le) = orientation_at(&exif)?;
-    let b = exif.get(at..at + 2)?;
-    Some(if le { u16::from_le_bytes([b[0], b[1]]) } else { u16::from_be_bytes([b[0], b[1]]) })
+    let mut exif = exif_of(path)?.to_vec();
+    let t = Tiff::new(&mut exif)?;
+    t.number(t.entry(t.u32(4)? as usize, 0x0112)?).map(|v| v as u16)
 }
 
 /// `src` edited by `stack`, full size, written to `out` as a JPEG.
@@ -85,10 +147,9 @@ pub fn write_image(img: RgbaImage, exif_from: &Path, out: &Path, quality: u8) ->
     image::codecs::jpeg::JpegEncoder::new_with_quality(&mut encoded, quality).encode_image(&rgb)?;
     let mut jpeg = Jpeg::from_bytes(encoded.into())?;
     if let Some(exif) = exif_of(src) {
-        let mut exif = exif.to_vec();
-        if let Some((at, le)) = orientation_at(&exif) {
-            let one: [u8; 2] = if le { 1u16.to_le_bytes() } else { 1u16.to_be_bytes() };
-            exif[at..at + 2].copy_from_slice(&one);
+        let mut exif = without_thumbnail(exif.to_vec());
+        if let Some(mut t) = Tiff::new(&mut exif) {
+            t.set_upright();
         }
         jpeg.set_exif(Some(exif.into()));
     }
@@ -96,4 +157,48 @@ pub fn write_image(img: RgbaImage, exif_from: &Path, out: &Path, quality: u8) ->
     jpeg.encoder().write_to(&mut file)?;
     std::fs::rename(tmp, out)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A directory with a LONG orientation (6), then one with a three-byte thumbnail at 56.
+    fn tiff() -> Vec<u8> {
+        let mut v = b"MM\0*\0\0\0\x08".to_vec();
+        let entry = |v: &mut Vec<u8>, tag: u16, value: u32| {
+            v.extend(tag.to_be_bytes());
+            v.extend([0, 4, 0, 0, 0, 1]);
+            v.extend(value.to_be_bytes());
+        };
+        v.extend([0, 1]);
+        entry(&mut v, 0x0112, 6);
+        v.extend(26u32.to_be_bytes());
+        v.extend([0, 2]);
+        entry(&mut v, 0x0201, 56);
+        entry(&mut v, 0x0202, 3);
+        v.extend([0; 4]);
+        v.extend([7, 7, 7, 9]);
+        v
+    }
+
+    #[test]
+    fn an_edits_exif_has_no_thumbnail() {
+        let out = without_thumbnail(tiff());
+        assert_eq!(out[22..26], [0; 4]);
+        assert_eq!(out[56..], [0, 0, 0, 9]);
+        assert_eq!(out[..22], tiff()[..22]);
+        // nothing to drop, or not EXIF at all
+        assert_eq!(without_thumbnail(out.clone()), out);
+        assert_eq!(without_thumbnail(b"MM".to_vec()), b"MM");
+    }
+
+    #[test]
+    fn a_long_orientation_is_set_upright() {
+        let mut exif = tiff();
+        let mut t = Tiff::new(&mut exif).unwrap();
+        t.set_upright();
+        assert_eq!(t.number(10), Some(1));
+        assert_eq!(t.u16(12), Some(3));
+    }
 }

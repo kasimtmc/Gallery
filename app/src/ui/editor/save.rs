@@ -59,7 +59,8 @@ pub fn write(bitmap: &ImageBitmap, exif_from: &std::path::Path, out: &std::path:
         let Some(img) = RgbaImage::from_raw(bitmap.width() as u32, bitmap.height() as u32, pixels.as_ref().clone()) else { return false };
         return gallery_edit::write_image(img, exif_from, out, quality).is_ok();
     }
-    let exif = std::fs::read(exif_from).ok().and_then(|b| read_exif(&b)).and_then(|e| exif_with_orientation(&e, ExifOrientation::NORMAL));
+    let exif = std::fs::read(exif_from).ok().and_then(|b| read_exif(&b)).map(gallery_edit::without_thumbnail);
+    let exif = exif.and_then(|e| exif_with_orientation(&e, ExifOrientation::NORMAL));
     let Some(jpeg) = bitmap.encode_jpeg(&JpegOptions::new(quality as i32).with_exif(exif)) else {
         log("saving: the JPEG couldn't be made");
         return false;

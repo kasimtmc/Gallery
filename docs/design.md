@@ -23,6 +23,8 @@ computer: fling a photo to the computer, send a selection, open what arrives.
 - **The original is never changed without asking.** An edit is a set of values until it is saved. Saving writes a
   copy by default (same album, `<name>_edited.jpg`); writing over the original goes through Android's own
   confirmation (`createWriteRequest`). Deleting, trashing and favouriting go through the system's requests too.
+  A saved edit keeps the photo's EXIF but not the thumbnail in it: Android would show that one, and it would give away
+  what was cropped or blurred.
 - **AirLink's behaviour with other apps doesn't change.** Gallery talks to AirLink through a small contract
   ([airlink-contract.md](airlink-contract.md)), never by AirLink reading the screen.
 - **The grid stays smooth.** 20 000 items open in under a second and scroll at 120 Hz without late frames
