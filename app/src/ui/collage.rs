@@ -10,6 +10,7 @@ use crate::ui::editor::tiles::{self, ACCENT};
 use gallery_edit::collage::{Background, Collage, Layout, RATIOS, Template};
 use gallery_index::MediaItem;
 use kompoz::prelude::*;
+use crate::ui::slider::ValueSlider;
 use kompoz::ui::draw::DrawScope;
 use kompoz::ui::input::PointerInputScope;
 use std::cell::Cell as StdCell;
@@ -550,7 +551,7 @@ fn BorderTools(collage: MutableState<Collage>) {
                     content = move || {
                         Text(string_resource(name.clone()), color = Color::White, modifier = Modifier.width(96.dp()));
                         let collage = collage.clone();
-                        Slider(
+                        ValueSlider(
                             value / most,
                             on_value_change = move |v: f32| {
                                 let mut x = collage.get();
@@ -559,6 +560,7 @@ fn BorderTools(collage: MutableState<Collage>) {
                             },
                             value_range = 0.0..=1.0,
                             modifier = Modifier.weight(1.0),
+                            label = crate::ui::slider::percent(),
                         );
                     },
                 );

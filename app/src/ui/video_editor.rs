@@ -14,6 +14,7 @@ use crate::ui::player::VideoSurface;
 use gallery_edit::video::{SPEEDS, Segment, VideoEdit};
 use gallery_index::MediaItem;
 use kompoz::prelude::*;
+use crate::ui::slider::ValueSlider;
 use kompoz::ui::input::PointerInputScope;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -617,7 +618,7 @@ fn Tools(edit: VideoEdit, bar: MutableState<Bar>, selected: MutableState<Option<
                 let live = remember_keyed((target, seg.volume.to_bits()), || mutable_state_of(seg.volume));
                 let (l1, l2) = (live.clone(), live.clone());
                 Text(format!("{} %", (live.get() * 100.0).round()), color = Color::White, modifier = Modifier.padding_hv(24.dp(), 0.dp()));
-                Slider(
+                ValueSlider(
                     live.get(),
                     on_value_change = move |v| l1.set(v),
                     value_range = 0.0..=2.0,
@@ -639,7 +640,7 @@ fn Tools(edit: VideoEdit, bar: MutableState<Bar>, selected: MutableState<Option<
                     color = Color::White,
                     modifier = Modifier.padding_hv(24.dp(), 0.dp()),
                 );
-                Slider(
+                ValueSlider(
                     live.get(),
                     on_value_change = move |v| l1.set(v),
                     value_range = -1.0..=1.0,
@@ -656,7 +657,7 @@ fn Tools(edit: VideoEdit, bar: MutableState<Bar>, selected: MutableState<Option<
                 let live = remember_keyed(edit.filter_strength.to_bits(), || mutable_state_of(edit.filter_strength));
                 let (l1, l2) = (live.clone(), live.clone());
                 Text(format!("{}  {:.0} %", string_resource(Res::string::strength()), live.get() * 100.0), color = Color::White, modifier = Modifier.padding_hv(24.dp(), 0.dp()));
-                Slider(
+                ValueSlider(
                     live.get(),
                     on_value_change = move |v| l1.set(v),
                     on_value_change_finished = Some(Rc::new(move || {

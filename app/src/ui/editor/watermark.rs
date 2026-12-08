@@ -11,6 +11,7 @@ use ::image::RgbaImage;
 use gallery_edit::History;
 use gallery_edit::watermark::{Align, Badge, DateFormat, Font, Place, Settings, Theme, Watermark};
 use kompoz::prelude::*;
+use crate::ui::slider::ValueSlider;
 use kompoz::ui::draw::DrawScope;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -385,7 +386,7 @@ fn SettingsList(history: MutableState<History>, s: Settings, picking: MutableSta
             string_resource(Res::string::wm_size()),
             Rc::new(move || {
                 let (a, b, c, d, e, f) = (set.clone(), set.clone(), set.clone(), set.clone(), set.clone(), set.clone());
-                Slider(
+                ValueSlider(
                     s.size as f32,
                     on_value_change = move |v: f32| a(true, Rc::new(move |s: &mut Settings| s.size = v.round() as u8)),
                     value_range = 0.0..=2.0,
@@ -393,7 +394,7 @@ fn SettingsList(history: MutableState<History>, s: Settings, picking: MutableSta
                     on_value_change_finished = Some(Rc::new(move || b(false, Rc::new(|_: &mut Settings| {}))) as Rc<dyn Fn()>),
                 );
                 Text(string_resource(Res::string::wm_border()), color = Color::White, style = MaterialTheme::typography().title_small);
-                Slider(
+                ValueSlider(
                     s.border as f32,
                     on_value_change = move |v: f32| c(true, Rc::new(move |s: &mut Settings| s.border = v.round() as u8)),
                     value_range = 0.0..=2.0,
@@ -401,10 +402,11 @@ fn SettingsList(history: MutableState<History>, s: Settings, picking: MutableSta
                     on_value_change_finished = Some(Rc::new(move || d(false, Rc::new(|_: &mut Settings| {}))) as Rc<dyn Fn()>),
                 );
                 Text(string_resource(Res::string::wm_opacity()), color = Color::White, style = MaterialTheme::typography().title_small);
-                Slider(
+                ValueSlider(
                     s.opacity,
                     on_value_change = move |v: f32| e(true, Rc::new(move |s: &mut Settings| s.opacity = v)),
                     value_range = 0.2..=1.0,
+                    label = crate::ui::slider::percent(),
                     on_value_change_finished = Some(Rc::new(move || f(false, Rc::new(|_: &mut Settings| {}))) as Rc<dyn Fn()>),
                 );
             }),

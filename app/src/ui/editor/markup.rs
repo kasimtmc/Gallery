@@ -8,6 +8,7 @@ use crate::watermark::draw::{fit, frame_of};
 use gallery_edit::markup::{Pen, Shape, Stroke};
 use gallery_edit::{History, Watermark};
 use kompoz::prelude::*;
+use crate::ui::slider::ValueSlider;
 use kompoz::ui::input::{PointerEventType, PointerInputScope};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -270,7 +271,7 @@ fn SliderRow(name: String, value: f32, on_change: Rc<dyn Fn(f32)>) {
         content = move || {
             Text(name.clone(), color = Color::White, modifier = Modifier.width(88.dp()));
             let f = on_change.clone();
-            Slider(value, on_value_change = move |v: f32| f(v), value_range = 0.0..=1.0, modifier = Modifier.weight(1.0));
+            ValueSlider(value, on_value_change = move |v: f32| f(v), value_range = 0.0..=1.0, modifier = Modifier.weight(1.0), label = crate::ui::slider::percent(),);
         },
     );
 }

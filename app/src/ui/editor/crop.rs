@@ -3,6 +3,7 @@
 use crate::Res;
 use gallery_edit::{Corner, EditStack, History, Rect01, centered_crop, move_corner};
 use kompoz::prelude::*;
+use crate::ui::slider::ValueSlider;
 use kompoz::ui::draw::DrawScope;
 use kompoz::ui::input::{PointerInputChange, PointerInputScope};
 
@@ -126,7 +127,7 @@ pub fn CropTools(history: MutableState<History>, source: Option<(u32, u32)>) {
                 vertical_alignment = Alignment::CenterVertically,
                 content = || Text(format!("{} {:+.1}°", string_resource(Res::string::straighten()), s.straighten), color = Color::White),
             );
-            Slider(
+            ValueSlider(
                 s.straighten,
                 on_value_change = move |v| {
                     let mut h = h1.get();

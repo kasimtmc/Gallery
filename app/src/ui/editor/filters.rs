@@ -4,6 +4,7 @@ use crate::Res;
 use gallery_edit::{EditStack, Filter, History, render};
 use ::image::RgbaImage;
 use kompoz::prelude::*;
+use crate::ui::slider::ValueSlider;
 use std::sync::Arc;
 
 pub(crate) fn label(f: Option<Filter>) -> StringResource {
@@ -33,7 +34,7 @@ pub fn FilterTools(history: MutableState<History>, source: Option<Arc<RgbaImage>
             if current.filter.is_some() {
                 let (h1, h2) = (history.clone(), history.clone());
                 Text(string_resource(Res::string::strength()), color = Color::White, modifier = Modifier.padding_hv(8.dp(), 0.dp()));
-                Slider(
+                ValueSlider(
                     current.filter_strength,
                     on_value_change = move |v| {
                         let mut h = h1.get();
@@ -47,6 +48,7 @@ pub fn FilterTools(history: MutableState<History>, source: Option<Arc<RgbaImage>
                         h.commit_live();
                         h2.set(h);
                     })),
+                    label = crate::ui::slider::percent(),
                 );
             }
             let mut all: Vec<Option<Filter>> = vec![None];

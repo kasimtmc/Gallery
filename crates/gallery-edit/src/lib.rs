@@ -2,6 +2,7 @@
 //! makes the picture of it — the editor's preview (from a smaller source) and the saved photo (full size) go
 //! through the same code, so what is saved is what was seen.
 
+pub mod beauty;
 mod color;
 mod crop;
 mod export;
@@ -26,6 +27,13 @@ use image::{RgbaImage, imageops};
 
 /// `src` edited by `stack`; no bigger than `max_side` on its longer side if given.
 pub fn render(src: &RgbaImage, stack: &EditStack, max_side: Option<u32>) -> RgbaImage {
+    let beautified;
+    let src = if stack.beauty.is_identity() {
+        src
+    } else {
+        beautified = beauty::apply(src, &stack.beauty);
+        &beautified
+    };
     let mut img = if stack.has_geometry() { geometry::apply(src, stack) } else { src.clone() };
     if let Some(max) = max_side {
         let (w, h) = img.dimensions();

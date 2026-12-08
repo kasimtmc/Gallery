@@ -312,4 +312,25 @@
     <string name="shape_ellipse">Ellipse</string>
     <string name="markup_width">Size</string>
     <string name="markup_opacity">Opacity</string>
+    <string name="tab_beauty">Beautify</string>
+    <string name="beauty_skin">Skin</string>
+    <string name="beauty_face">Face</string>
+    <string name="beauty_body">Body</string>
+    <string name="beauty_smooth">Smooth</string>
+    <string name="beauty_brighten">Brighten</string>
+    <string name="beauty_warm">Warm</string>
+    <string name="beauty_slim">Slim</string>
+    <string name="beauty_eyes">Eyes</string>
+    <string name="beauty_nose">Nose</string>
+    <string name="beauty_smile">Smile</string>
+    <string name="beauty_legs">Legs</string>
+    <string name="beauty_shape">Reshape</string>
+    <string name="beauty_needs_model">The face tools need the face finder (0.2 MB).</string>
+    <string name="beauty_download">Download</string>
+    <string name="beauty_finding">Looking for faces…</string>
+    <string name="beauty_no_faces">No faces found in this photo.</string>
+    <string name="beauty_shape_hint">Drag on the photo to push it into shape.</string>
+    <string name="beauty_legs_hint">Drag the line to where the legs start, then lengthen them.</string>
+    <string name="beauty_reset">Reset</string>
+    <string name="ai_upscale">Super resolution</string>
 </resources>

@@ -3,6 +3,7 @@
 use crate::Res;
 use gallery_edit::{History, Tool};
 use kompoz::prelude::*;
+use crate::ui::slider::ValueSlider;
 
 pub(crate) fn icon(t: Tool) -> ImageVector {
     match t {
@@ -48,7 +49,7 @@ pub fn AdjustTools(history: MutableState<History>) {
                     Text(format!("{:+.0}", value * 100.0), color = Color::White);
                 },
             );
-            Slider(
+            ValueSlider(
                 value,
                 on_value_change = move |v| {
                     let mut h = h1.get();

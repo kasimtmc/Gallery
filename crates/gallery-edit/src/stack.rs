@@ -103,6 +103,8 @@ impl Filter {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct EditStack {
+    /// The people in it beautified (before the crop and colour).
+    pub beauty: crate::beauty::Beauty,
     /// Which picture the edit starts from: 0 the photo, 1… what AI tools made (the editor keeps them).
     pub base: u32,
     pub crop: Option<Rect01>,
@@ -127,6 +129,7 @@ pub struct EditStack {
 impl Default for EditStack {
     fn default() -> EditStack {
         EditStack {
+            beauty: crate::beauty::Beauty::default(),
             base: 0,
             crop: None,
             quarter_turns: 0,
@@ -145,6 +148,7 @@ impl Default for EditStack {
 impl EditStack {
     pub fn is_identity(&self) -> bool {
         self.base == 0
+            && self.beauty.is_identity()
             && self.crop.is_none()
             && self.quarter_turns.is_multiple_of(4)
             && !self.flip_h

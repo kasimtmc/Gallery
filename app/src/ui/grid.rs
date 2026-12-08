@@ -14,12 +14,13 @@ fn thumb_size(columns: u32) -> u32 {
     if columns <= 3 { 512 } else { 256 }
 }
 
-/// The item under `at` (the grid's own coordinates), from what the grid laid out.
-fn item_at(state: &LazyGridState, entries: &[GridEntry], items: &[MediaItem], at: Offset) -> Option<i64> {
+/// The item under `at` (the grid's own coordinates), from what the grid laid out; `before` the grid's items ahead
+/// of the entries (its header: the entries' indexes are the grid's less it).
+fn item_at(state: &LazyGridState, entries: &[GridEntry], items: &[MediaItem], before: i32, at: Offset) -> Option<i64> {
     state.layout_info().visible_items_info().into_iter().find_map(|info| {
         let (o, z) = (info.offset(), info.size());
         let inside = at.x >= o.x as f32 && at.x < (o.x + z.width) as f32 && at.y >= o.y as f32 && at.y < (o.y + z.height) as f32;
-        match (inside, entries.get(info.index() as usize)) {
+        match (inside, usize::try_from(info.index() - before).ok().and_then(|i| entries.get(i))) {
             (true, Some(GridEntry::Item(x))) => Some(items[*x].id),
             _ => None,
         }
@@ -53,6 +54,7 @@ pub fn MediaGrid(
     let order: Rc<Vec<i64>> = remember_keyed(Rc::as_ptr(&entries) as usize, || {
         Rc::new(entries.iter().filter_map(|e| if let GridEntry::Item(x) = e { Some(items[*x].id) } else { None }).collect())
     });
+    let before = header.is_some() as i32;
     let drag_select = {
         let (grid, entries, items, order, selection) = (grid.clone(), entries.clone(), items.clone(), order.clone(), selection.clone());
         let dragging = dragging.clone();
@@ -65,7 +67,7 @@ pub fn MediaGrid(
             let (dr1, dr2, dr3) = (dragging.clone(), dragging.clone(), dragging.clone());
             async move {
                 s.detect_drag_gestures_after_long_press(move |change: &PointerInputChange, _| {
-                    if let Some(id) = item_at(&g1, &e1, &i1, change.position()) {
+                    if let Some(id) = item_at(&g1, &e1, &i1, before, change.position()) {
                         let mut sel = sel1.get();
                         sel.range_to(id, &order);
                         sel1.set(sel);
@@ -75,7 +77,7 @@ pub fn MediaGrid(
                 .on_drag_end(move || dr2.set(false))
                 .on_drag_start(move |at| {
                     dr3.set(true);
-                    if let Some(id) = item_at(&g2, &e2, &i2, at) {
+                    if let Some(id) = item_at(&g2, &e2, &i2, before, at) {
                         let mut sel = sel2.get();
                         if sel.contains(id) { sel.start_drag(id) } else { sel.start(id) }
                         sel2.set(sel);
@@ -135,7 +137,7 @@ pub fn MediaGrid(
         modifier = Modifier
             .fill_max_size()
             .transformable_with_can_pan(pinch, |_| false)
-            .pointer_input(Rc::as_ptr(&entries) as usize, drag_select),
+            .pointer_input((Rc::as_ptr(&entries) as usize, before), drag_select),
         horizontal_arrangement = Arrangement::spaced_by(2.dp()),
         vertical_arrangement = Some(Arrangement::spaced_by(2.dp())),
         content_padding = PaddingValues::new(0.dp(), 0.dp(), 0.dp(), bottom),

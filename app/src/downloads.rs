@@ -155,7 +155,16 @@ fn sha256(file: &Path) -> std::io::Result<String> {
 /// Removes `feature`'s models from the device (their sessions forgotten first).
 pub fn delete(feature: Feature) {
     let models = models();
+    // (a model another feature has whole stays: the face finder is the face restorer's and beautifying's)
+    let shared: Vec<gallery_ai::Model> = Feature::ALL
+        .iter()
+        .filter(|f| **f != feature && models.has(**f))
+        .flat_map(|f| f.models().iter().copied())
+        .collect();
     for &m in feature.models() {
+        if shared.contains(&m) {
+            continue;
+        }
         models.forget(m);
         let path = models.path(m);
         let _ = std::fs::remove_file(&path);

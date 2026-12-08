@@ -311,4 +311,25 @@
     <string name="shape_ellipse">Elips</string>
     <string name="markup_width">Kalınlık</string>
     <string name="markup_opacity">Saydamlık</string>
+    <string name="tab_beauty">Güzelleştir</string>
+    <string name="beauty_skin">Cilt</string>
+    <string name="beauty_face">Yüz</string>
+    <string name="beauty_body">Vücut</string>
+    <string name="beauty_smooth">Pürüzsüz</string>
+    <string name="beauty_brighten">Aydınlat</string>
+    <string name="beauty_warm">Sıcaklık</string>
+    <string name="beauty_slim">İncelt</string>
+    <string name="beauty_eyes">Gözler</string>
+    <string name="beauty_nose">Burun</string>
+    <string name="beauty_smile">Gülümse</string>
+    <string name="beauty_legs">Bacak</string>
+    <string name="beauty_shape">Şekillendir</string>
+    <string name="beauty_needs_model">Yüz araçları için yüz bulucu gerekli (0,2 MB).</string>
+    <string name="beauty_download">İndir</string>
+    <string name="beauty_finding">Yüzler aranıyor…</string>
+    <string name="beauty_no_faces">Bu fotoğrafta yüz bulunamadı.</string>
+    <string name="beauty_shape_hint">Fotoğrafın üzerinde sürükleyerek şekillendir.</string>
+    <string name="beauty_legs_hint">Çizgiyi bacakların başladığı yere sürükle, sonra uzat.</string>
+    <string name="beauty_reset">Sıfırla</string>
+    <string name="ai_upscale">Süper çözünürlük</string>
 </resources>

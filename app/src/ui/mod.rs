@@ -10,6 +10,7 @@ pub mod root;
 pub mod search;
 pub mod send;
 pub mod shell;
+pub mod slider;
 pub mod collage;
 pub mod editor;
 pub mod player;

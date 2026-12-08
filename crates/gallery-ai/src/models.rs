@@ -220,11 +220,13 @@ pub enum Feature {
     Styles,
     Sketch,
     Faces,
+    /// Finding faces only (the beautifying tools').
+    Beauty,
     Search,
 }
 
 impl Feature {
-    pub const ALL: [Feature; 9] = [
+    pub const ALL: [Feature; 10] = [
         Feature::Background,
         Feature::Select,
         Feature::Erase,
@@ -233,6 +235,7 @@ impl Feature {
         Feature::Styles,
         Feature::Sketch,
         Feature::Faces,
+        Feature::Beauty,
         Feature::Search,
     ];
 
@@ -252,6 +255,7 @@ impl Feature {
             ],
             Feature::Sketch => &[Model::Sketch],
             Feature::Faces => &[Model::FaceDetect, Model::FaceRestore],
+            Feature::Beauty => &[Model::FaceDetect],
             Feature::Search => &[Model::SearchImage, Model::SearchText, Model::SearchTokenizer],
         }
     }

@@ -115,12 +115,12 @@ pub fn SectionStrip(names: Vec<String>, chosen: usize, on_choose: Rc<dyn Fn(usiz
     );
 }
 
-/// Tiles in a row that scrolls sideways.
+/// Tiles in a row: in the middle where they fit, else scrolling sideways.
 #[kompozable]
 pub fn TileRow(content: Rc<dyn Fn(&mut LazyListScope)>) {
     LazyRow(
         modifier = Modifier.fill_max_width(),
-        horizontal_arrangement = Arrangement::spaced_by(10.dp()),
+        horizontal_arrangement = Arrangement::spaced_by_aligned(10.dp(), Alignment::CenterHorizontally),
         content_padding = PaddingValues::new(16.dp(), 0.dp(), 16.dp(), 0.dp()),
         content = move |this: &mut LazyListScope| content(this),
     );

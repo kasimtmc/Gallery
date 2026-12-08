@@ -13,6 +13,7 @@ use gallery_edit::Watermark;
 use gallery_edit::layers::{Blend, Content, Layer, TextFace};
 use gallery_index::{MediaItem, MediaKind};
 use kompoz::prelude::*;
+use crate::ui::slider::ValueSlider;
 use kompoz::ui::draw::DrawScope;
 use kompoz::ui::input::PointerInputScope;
 use std::rc::Rc;
@@ -317,10 +318,11 @@ fn LayerPanel(history: MutableState<History>, ui: LayerUi, i: usize, layer: Laye
             );
             // how see-through
             let (h1, h2) = (history.clone(), history.clone());
-            Slider(
+            ValueSlider(
                 layer.opacity,
                 on_value_change = move |v: f32| change(&h1, i, true, |l| l.opacity = v),
                 value_range = 0.05..=1.0,
+                label = crate::ui::slider::percent(),
                 on_value_change_finished = Some(Rc::new(move || commit(&h2)) as Rc<dyn Fn()>),
             );
             // how it mixes with what is under it
@@ -339,7 +341,7 @@ fn LayerPanel(history: MutableState<History>, ui: LayerUi, i: usize, layer: Laye
                 Content::Photo { feather, .. } => {
                     Text(string_resource(Res::string::layer_feather()), color = Color::White, style = MaterialTheme::typography().label_large);
                     let (h1, h2) = (history.clone(), history.clone());
-                    Slider(
+                    ValueSlider(
                         feather,
                         on_value_change = move |v: f32| {
                             change(&h1, i, true, |l| {
@@ -349,6 +351,7 @@ fn LayerPanel(history: MutableState<History>, ui: LayerUi, i: usize, layer: Laye
                             })
                         },
                         on_value_change_finished = Some(Rc::new(move || commit(&h2)) as Rc<dyn Fn()>),
+                        label = crate::ui::slider::percent(),
                     );
                 }
                 Content::Shape { color, .. } => ColorRow(color, {

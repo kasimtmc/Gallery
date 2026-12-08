@@ -66,6 +66,7 @@ pub enum Action {
     Styles,
     Style(Style),
     Enhance,
+    Upscale,
     Colorize,
     Sketch,
     Faces,
@@ -86,7 +87,7 @@ impl Action {
             Action::Cut => &[Feature::Select],
             Action::Brush | Action::ApplyBrush => &[Feature::Erase],
             Action::Styles | Action::Style(_) => &[Feature::Styles],
-            Action::Enhance => &[Feature::Enhance],
+            Action::Enhance | Action::Upscale => &[Feature::Enhance],
             Action::Colorize => &[Feature::Colorize],
             Action::Sketch => &[Feature::Sketch],
             Action::Faces => &[Feature::Faces],
@@ -234,6 +235,7 @@ impl Tools {
             }),
             Action::Style(s) => run(sc, h, b, a, move |m, base, _| style::stylize(m, &base, s)),
             Action::Enhance => run(sc, h, b, a, |m, base, _| enhance::enhance(m, &base)),
+            Action::Upscale => run(sc, h, b, a, |m, base, _| enhance::upscale(m, &base)),
             Action::Colorize => run(sc, h, b, a, |m, base, _| colorize::colorize(m, &base)),
             Action::Sketch => run(sc, h, b, a, |m, base, _| style::sketch(m, &base)),
             Action::Faces => {
@@ -416,11 +418,12 @@ pub fn AiTools(history: MutableState<History>, bases: MutableState<Bases>, ai: M
             let t = tools.clone();
             super::tiles::TileRow(Rc::new(move |this: &mut LazyListScope| {
                 use super::tiles::tint;
-                let chips: [Chip; 9] = [
+                let chips: [Chip; 10] = [
                     (Action::Background, Res::string::ai_remove_background(), || Icons::Filled::PersonRemove(), None, tint::CYAN),
                     (Action::Select, Res::string::ai_select(), || Icons::Filled::TouchApp(), Some(Mode::Select), tint::GREEN),
                     (Action::Brush, Res::string::ai_brush(), || Icons::Filled::Brush(), Some(Mode::Brush), tint::RED),
                     (Action::Enhance, Res::string::ai_enhance(), || Icons::Filled::AutoFixHigh(), None, tint::TEAL),
+                    (Action::Upscale, Res::string::ai_upscale(), || Icons::Filled::ZoomOutMap(), None, tint::BLUE),
                     (Action::Colorize, Res::string::ai_colorize(), || Icons::Filled::Colorize(), None, tint::ORANGE),
                     (Action::Styles, Res::string::ai_styles(), || Icons::Filled::Palette(), Some(Mode::Styles), tint::PURPLE),
                     (Action::Faces, Res::string::ai_faces(), || Icons::Filled::Face(), None, tint::PINK),
@@ -432,7 +435,7 @@ pub fn AiTools(history: MutableState<History>, bases: MutableState<Bases>, ai: M
                     this.item(content = move || {
                         let t = t.clone();
                         let text = string_resource(label.clone());
-                        if i == 8 {
+                        if i == 9 {
                             // the models' screen (to see and delete them)
                             super::tiles::ToolTile(icon(), text, color, Rc::new(crate::ui::models::open));
                         } else {

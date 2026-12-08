@@ -34,6 +34,7 @@ fn name(f: Feature) -> String {
         Feature::Styles => Res::string::ai_styles(),
         Feature::Sketch => Res::string::ai_sketch(),
         Feature::Faces => Res::string::ai_faces(),
+        Feature::Beauty => Res::string::tab_beauty(),
         Feature::Search => Res::string::search(),
     })
 }

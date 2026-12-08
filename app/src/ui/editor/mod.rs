@@ -3,6 +3,7 @@
 
 pub(crate) mod adjust;
 mod ai;
+mod beauty;
 mod crop;
 pub(crate) mod filters;
 mod font_picker;
@@ -31,6 +32,7 @@ pub enum Tab {
     Crop,
     Adjust,
     Filters,
+    Beauty,
     Layers,
     Markup,
     Watermark,
@@ -117,6 +119,7 @@ pub fn Editor(item: MediaItem, items: Arc<[MediaItem]>, on_close: Rc<dyn Fn()>) 
     let wm_editing = remember(|| mutable_state_of(false));
     let layer_ui = layers::remember_layer_ui();
     let markup_ui = markup::remember_markup_ui();
+    let beauty_ui = beauty::remember_beauty_ui();
     let page_scope = remember_coroutine_scope();
     // What the preview shows: the crop tab shows the whole (turned) picture with the crop's frame over it.
     let shown = {
@@ -126,6 +129,10 @@ pub fn Editor(item: MediaItem, items: Arc<[MediaItem]>, on_close: Rc<dyn Fn()>) 
             s.watermark = None;
             s.layers.clear();
             s.strokes.clear();
+        }
+        if tab.get() == Tab::Beauty {
+            // (the picture the edit starts from, its colour on it: touches land where they look)
+            s = EditStack { base: s.base, beauty: s.beauty.clone(), adjust: s.adjust, filter: s.filter, filter_strength: s.filter_strength, ..EditStack::default() };
         }
         if tab.get() == Tab::Ai {
             // (the AI tools work on the base itself: no crop, turn or color over it, taps land where they look)
@@ -254,6 +261,13 @@ pub fn Editor(item: MediaItem, items: Arc<[MediaItem]>, on_close: Rc<dyn Fn()>) 
                     {
                         layers::LayersOverlay(history.clone(), layer_ui.clone(), (img.width(), img.height()), shown.watermark.clone(), wm_ctx.clone());
                     }
+                    if tab.get() == Tab::Beauty
+                        && !comparing.get()
+                        && beauty_ui.section.get() == beauty::Section::Body
+                        && let Some(img) = rendered.get()
+                    {
+                        beauty::BeautyOverlay(history.clone(), beauty_ui.clone(), (img.width(), img.height()));
+                    }
                     if tab.get() == Tab::Markup
                         && !comparing.get()
                         && let Some(img) = rendered.get().or(source.clone())
@@ -301,6 +315,10 @@ pub fn Editor(item: MediaItem, items: Arc<[MediaItem]>, on_close: Rc<dyn Fn()>) 
                 Tab::Filters => filters::FilterTools(history.clone(), source.clone()),
                 Tab::Layers => layers::LayersTools(history.clone(), layer_ui.clone()),
                 Tab::Markup => markup::MarkupTools(markup_ui.clone()),
+                Tab::Beauty => {
+                    beauty::FindFaces(history.clone(), bases.clone(), beauty_ui.clone());
+                    beauty::BeautyTools(history.clone(), beauty_ui.clone());
+                }
                 Tab::Watermark => watermark::WatermarkTools(history.clone(), rendered.get().or(source.clone()), wm_ctx.clone(), wm_editing.clone()),
                 Tab::Ai => ai::AiTools(history.clone(), bases.clone(), ai.clone()),
             }
@@ -413,7 +431,7 @@ fn TopBar(history: MutableState<History>, on_close: Rc<dyn Fn()>, on_save: Rc<dy
 }
 
 /// The sections, in the order they are shown.
-const TABS: [Tab; 7] = [Tab::Ai, Tab::Crop, Tab::Adjust, Tab::Filters, Tab::Layers, Tab::Markup, Tab::Watermark];
+const TABS: [Tab; 8] = [Tab::Ai, Tab::Crop, Tab::Adjust, Tab::Filters, Tab::Beauty, Tab::Layers, Tab::Markup, Tab::Watermark];
 
 #[kompozable]
 fn Tabs(tab: MutableState<Tab>) {
@@ -427,6 +445,7 @@ fn Tabs(tab: MutableState<Tab>) {
                 Tab::Filters => Res::string::tab_filters(),
                 Tab::Layers => Res::string::tab_layers(),
                 Tab::Markup => Res::string::tab_markup(),
+                Tab::Beauty => Res::string::tab_beauty(),
                 Tab::Watermark => Res::string::tab_watermark(),
             })
         })
