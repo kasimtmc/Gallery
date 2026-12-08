@@ -749,6 +749,47 @@ object GalleryBridge {
     fun filesDir(): ByteArray = activity.filesDir.absolutePath.toByteArray()
 
     /** This phone's make and model code, then its name as sold ("Xiaomi 14 Ultra"; the model code if none), a tab between. */
+    /**
+     * A video's format for the viewer's labels: `kind\twidth\theight\tfps` (kind `dv`, `hdr10+`, `hdr10`, `hlg` or
+     * `sdr`), empty if it can't be read. Read with Android's MediaExtractor until KompozR reads it.
+     */
+    fun videoFormat(path: ByteArray): ByteArray = try {
+        val extractor = android.media.MediaExtractor()
+        try {
+            extractor.setDataSource(String(path))
+            var kind = "sdr"
+            var width = 0
+            var height = 0
+            var fps = 0f
+            for (i in 0 until extractor.trackCount) {
+                val f = extractor.getTrackFormat(i)
+                val mime = f.getString(android.media.MediaFormat.KEY_MIME) ?: continue
+                if (!mime.startsWith("video/")) continue
+                if (mime == android.media.MediaFormat.MIMETYPE_VIDEO_DOLBY_VISION) kind = "dv"
+                if (width == 0 && f.containsKey(android.media.MediaFormat.KEY_WIDTH)) {
+                    width = f.getInteger(android.media.MediaFormat.KEY_WIDTH)
+                    height = f.getInteger(android.media.MediaFormat.KEY_HEIGHT)
+                }
+                if (fps == 0f && f.containsKey(android.media.MediaFormat.KEY_FRAME_RATE)) {
+                    fps = try { f.getInteger(android.media.MediaFormat.KEY_FRAME_RATE).toFloat() } catch (e: ClassCastException) { f.getFloat(android.media.MediaFormat.KEY_FRAME_RATE) }
+                }
+                if (kind == "sdr" && f.containsKey(android.media.MediaFormat.KEY_COLOR_TRANSFER)) {
+                    kind = when (f.getInteger(android.media.MediaFormat.KEY_COLOR_TRANSFER)) {
+                        android.media.MediaFormat.COLOR_TRANSFER_ST2084 ->
+                            if (f.containsKey(android.media.MediaFormat.KEY_HDR10_PLUS_INFO)) "hdr10+" else "hdr10"
+                        android.media.MediaFormat.COLOR_TRANSFER_HLG -> "hlg"
+                        else -> "sdr"
+                    }
+                }
+            }
+            if (width == 0) ByteArray(0) else "$kind\t$width\t$height\t$fps".toByteArray()
+        } finally {
+            extractor.release()
+        }
+    } catch (e: Exception) {
+        ByteArray(0)
+    }
+
     fun deviceName(): ByteArray {
         val sold = try {
             val get = Class.forName("android.os.SystemProperties").getMethod("get", String::class.java)

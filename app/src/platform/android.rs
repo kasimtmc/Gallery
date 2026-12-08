@@ -278,6 +278,14 @@ impl Bridge for Android {
             .unwrap_or_else(std::env::temp_dir)
     }
 
+    fn video_format(&self, path: &str) -> Option<String> {
+        let text = self.call(c"videoFormat", c"([B)[B", |env, obj, m| {
+            let p = env.new_bytes(path.as_bytes())?;
+            env.utf8(env.call_object(obj, m, &[jvalue::from(p.object())])?.object())
+        })?;
+        (!text.is_empty()).then_some(text)
+    }
+
     fn device_name(&self) -> Option<(String, String)> {
         let s = self.call(c"deviceName", c"()[B", |env, obj, m| env.utf8(env.call_object(obj, m, &[])?.object()))?;
         let (code, sold) = s.split_once('\t')?;

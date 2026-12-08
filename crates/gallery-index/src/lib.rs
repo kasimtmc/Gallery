@@ -5,6 +5,7 @@ pub mod group;
 pub mod rows;
 pub mod selection;
 pub mod thumbs;
+pub mod video_format;
 pub mod viewer;
 pub mod airlink;
 pub mod exif;

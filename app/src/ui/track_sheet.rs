@@ -1,7 +1,7 @@
 //! The player's sheet of audio tracks and subtitles (and "add a subtitle file").
 
 use crate::Res;
-use crate::player::Player;
+use crate::player::engine::Engine;
 use kompoz::prelude::*;
 use plyg_mpv::player::{Track, Tracks};
 use std::rc::Rc;
@@ -15,7 +15,7 @@ fn label(t: &Track) -> String {
 }
 
 #[kompozable]
-pub fn TrackSheet(player: Rc<Player>, tracks: Tracks, on_dismiss: Rc<dyn Fn()>) {
+pub fn TrackSheet(player: Rc<dyn Engine>, tracks: Tracks, on_dismiss: Rc<dyn Fn()>) {
     let picker = remember_file_picker_launcher(
         r#type = FileKitType::File(["srt", "ass", "ssa", "vtt", "sub"]),
         on_result = |file: Option<PlatformFile>| {

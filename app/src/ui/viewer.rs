@@ -260,6 +260,16 @@ fn PhotoPage(item: MediaItem, on_tap: Rc<dyn Fn()>, on_zoom: Rc<dyn Fn(bool)>) {
 fn VideoPage(item: MediaItem, on_tap: Rc<dyn Fn()>, on_play: Rc<dyn Fn(MediaItem)>) {
     let thumb = remember_thumbnail(item.clone(), 512);
     let play = item.clone();
+    // its labels (Dolby Vision, HDR10, 4K60…), read from the file in the background
+    let format = remember_keyed(item.id, || mutable_state_of(None::<gallery_index::video_format::VideoFormat>));
+    let (path, found) = (item.path.clone(), format.clone());
+    LaunchedEffect(item.id, async move {
+        let read = with_context_background(Dispatchers::IO, move || async move {
+            crate::platform::bridge().video_format(&path).and_then(|t| gallery_index::video_format::VideoFormat::parse(&t))
+        })
+        .await;
+        found.set(read);
+    });
     Box(
         modifier = Modifier.fill_max_size().clickable(on_click = move || on_tap()),
         content_alignment = Alignment::Center,
@@ -272,6 +282,9 @@ fn VideoPage(item: MediaItem, on_tap: Rc<dyn Fn()>, on_play: Rc<dyn Fn(MediaItem
                     content_scale = ContentScale::Fit,
                 );
             }
+            if let Some(f) = format.get() {
+                VideoLabels(f);
+            }
             let play = play.clone();
             FilledIconButton(
                 on_click = move || on_play(play.clone()),
@@ -282,6 +295,38 @@ fn VideoPage(item: MediaItem, on_tap: Rc<dyn Fn()>, on_play: Rc<dyn Fn(MediaItem
                         Some(string_resource(Res::string::play())),
                         modifier = Modifier.size(40.dp()),
                     )
+                },
+            );
+        },
+    );
+}
+
+/// A video's labels at the top left, under the viewer's bar: its dynamic range, its size and rate.
+#[kompozable]
+fn VideoLabels(format: gallery_index::video_format::VideoFormat) {
+    let labels: Vec<String> = format.hdr_label().map(str::to_string).into_iter().chain(format.quality_label()).collect();
+    if labels.is_empty() {
+        return;
+    }
+    Box(
+        modifier = Modifier.fill_max_size().window_insets_padding(WindowInsets::status_bars()).padding_sides(start = 12.dp(), top = 72.dp()),
+        content_alignment = Alignment::TopStart,
+        content = move || {
+            Row(
+                horizontal_arrangement = Arrangement::spaced_by(6.dp()),
+                content = || {
+                    for l in labels.clone() {
+                        Text(
+                            l,
+                            color = Color::White,
+                            style = MaterialTheme::typography().label_medium,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp()))
+                                .background(Color::Black.copy(alpha = 0.55))
+                                .border(1.dp(), Color::White.copy(alpha = 0.35), std::sync::Arc::new(RoundedCornerShape(6.dp())))
+                                .padding_hv(8.dp(), 3.dp()),
+                        );
+                    }
                 },
             );
         },

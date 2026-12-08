@@ -94,6 +94,11 @@ pub trait Bridge: Send + Sync {
     fn device_name(&self) -> Option<(String, String)> {
         None
     }
+    /// A video's format (dynamic range, size, frame rate) for the viewer's labels: the platform's line, see
+    /// `gallery_index::video_format::VideoFormat::parse`.
+    fn video_format(&self, _path: &str) -> Option<String> {
+        None
+    }
     /// The system's "use as" (wallpaper, contact photo…) for a photo.
     fn set_as(&self, _item: &MediaItem) {}
 }

@@ -1,5 +1,5 @@
-// Gallery on Android: the app (`:app`) and KompozR's Android side (`:kompoz`, the Kotlin half of kompoz-platform;
-// `:kompoz-media`, its media engine), the Rust library built by cargo-ndk from the app's build (`./gradlew
+// Gallery on Android: the app (`:app`) and KompozR's Android side (`:kompoz`, the Kotlin half of kompoz-platform),
+// the Rust library built by cargo-ndk from the app's build (`./gradlew
 // assembleDebug`, or `cargo xtask package android --manifest-path ../Cargo.toml` from KompozR).
 
 pluginManagement {
@@ -38,7 +38,4 @@ rootProject.name = "gallery"
 include(":app")
 include(":kompoz")
 project(":kompoz").projectDir = kompozPlatform.resolve("android")
-// The video and audio players' engine (Media3's ExoPlayer): an app that plays no media can drop these two lines and
-// the app's `implementation(project(":kompoz-media"))`.
-include(":kompoz-media")
-project(":kompoz-media").projectDir = kompozPlatform.resolve("android-media")
+// (no `:kompoz-media`: without it KompozR plays video on its own MediaCodec engine, not ExoPlayer)

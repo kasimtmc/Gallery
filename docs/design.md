@@ -145,7 +145,22 @@ EditStack ──render()──▶ RgbaImage ──KompozR draws over it──▶
 
 ### Player
 
-libmpv with FFmpeg, built for arm64 from mpv-android's scripts ([libmpv.md](libmpv.md)); the binaries aren't in git.
+Two engines behind one screen (`app/src/player`, `app/src/ui/player.rs`). A video opens on KompozR's own engine
+first: on Android that is its MediaCodec engine (the phone's decoders, AAudio for sound, no ExoPlayer; I leave
+KompozR's `:kompoz-media` module out of the Gradle project on purpose). What it can't play goes to libmpv, from the
+position it had: containers Android doesn't read (AVI, WMV, FLV, RMVB, MPG… by extension, or when KompozR's engine
+refuses the file) and sound the phone can't decode (DTS, AC3 on most phones: the media has audio tracks but none
+plays). The screen talks to both through one `Engine` trait, so the controls, gestures, tracks and picture-in-picture
+are the same.
+
+For now KompozR's video is shown in the system's own surface (`VideoSurfaceType::NativeLayer`): drawn as KompozR's
+content (`Texture`) the picture comes out green on Adreno GPUs, a KompozR fix on the way. The native layer doesn't
+zoom, so pinch-to-zoom only works on mpv until then.
+
+The viewer shows a video's labels at its top left ("Dolby Vision", "HDR10", "HLG", "4K60"…, `video_format.rs`). For
+now they are read with Android's `MediaExtractor` in `GalleryBridge.kt`; KompozR will give a media probe for it.
+
+libmpv with FFmpeg is built for arm64 from mpv-android's scripts ([libmpv.md](libmpv.md)); the binaries aren't in git.
 mpv draws straight into a surface (`vo=gpu`, `gpu-context=android`, `wid` = the `android.view.Surface` of KompozR's
 `AndroidExternalSurface`, behind the window), and the KompozR controls are drawn over it, so no frame is copied.
 
@@ -282,7 +297,7 @@ on a photo is copied out of its pack, so removing a pack leaves edits as they ar
 
 **Done**
 - Browsing, viewer, albums, pinned albums, places, memories, content search, opening from other apps.
-- Video player (libmpv) and the video editor's first two stages (parts with speed and volume, turn, mute,
+- Video player on KompozR's own engine with libmpv as fallback, video labels, and the video editor's first two stages (parts with speed and volume, turn, mute,
   adjustments and filters, export).
 - The photo editor with every tab above, the collage, full-size saving through KompozR.
 - AI tools and their downloads.
@@ -291,9 +306,9 @@ on a photo is copied out of its pack, so removing a pack leaves edits as they ar
   ([design/icon.svg](design/icon.svg)).
 
 **Waiting on KompozR**
-- An Android media engine without ExoPlayer: NDK `AMediaCodec` decoding into KompozR's hardware-buffer video path,
-  AAudio for sound, a single-frame grab. When it lands, the player moves to KompozR's `VideoPlayerSurface`, and video
-  thumbnails and editor frames move off mpv.
+- The fix for green video frames drawn by KompozR on Adreno; then the player goes back to `Texture` and zoom returns.
+- A media probe (size, frame rate, dynamic range, tracks) to replace `MediaExtractor` for the video labels.
+- Video thumbnails and the editor's frames moving off mpv to KompozR's thumbnail loader.
 - KompozR's transformer, to replace Media3 Transformer and to do the video editor's next stages: text, aspect ratio
   and crop, several clips and music. I'm not writing those on Media3 only to rewrite them later.
 

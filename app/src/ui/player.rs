@@ -1,4 +1,6 @@
-//! The video player's screen: the picture (mpv's own surface, under the UI), the controls over it, the gestures.
+//! The video player's screen: the picture, the controls over it, the gestures. The picture is KompozR's own player
+//! (the phone's decoders, drawn by KompozR); what it can't open, or whose sound it can't decode, plays on mpv (its
+//! own surface, under the UI) from where it was.
 //! A tap shows or hides the controls (they hide after 3 s of playing); double tap on the left or right seeks
 //! 10 s; two fingers zoom the picture (1× to 4×); a horizontal drag seeks; a vertical drag on the left changes the brightness, on the right the volume.
 //! Turned as the phone is held (its sensor, whatever the app's lock); full screen by its button (the system bars
@@ -7,6 +9,8 @@
 
 use crate::Res;
 use crate::player::Player;
+use crate::player::engine::{Engine, mpv_only};
+use crate::player::own::{Kompoz, uri_of, use_own_engine};
 use crate::ui::labels::duration_text;
 use crate::ui::track_sheet::TrackSheet;
 use kompoz::prelude::*;
@@ -28,16 +32,9 @@ const BRIGHTNESS_START: f32 = 0.5;
 
 #[kompozable]
 pub fn PlayerScreen(source: String, title: String, on_close: Rc<dyn Fn()>) {
-    let player: Option<Rc<Player>> = remember_keyed(source.clone(), || match Player::new() {
-        Ok(p) => {
-            p.open(&source);
-            Some(Rc::new(p))
-        }
-        Err(e) => {
-            crate::platform::log(&format!("video player: {e}"));
-            None
-        }
-    });
+    // mpv from the start for containers KompozR's engine doesn't read; else KompozR's, mpv if it can't (from where it
+    // was: the position)
+    let on_mpv = remember_keyed(source.clone(), || mutable_state_of(mpv_only(&source).then_some(0i64)));
     let close = on_close.clone();
     BackHandler(on_back = move || close());
     // AirLink's fling sends the video (a file; one another app gave as a descriptor can't be passed on).
@@ -53,6 +50,88 @@ pub fn PlayerScreen(source: String, title: String, on_close: Rc<dyn Fn()>) {
         crate::platform::set_shown(&shown);
         on_dispose(move || crate::platform::set_shown(&before))
     });
+    match on_mpv.get() {
+        Some(at) => key(&format!("mpv:{source}"), || MpvScreen(source.clone(), title.clone(), on_close.clone(), at)),
+        None => key(&format!("kompoz:{source}"), || KompozScreen(source.clone(), title.clone(), on_close.clone(), on_mpv.clone())),
+    }
+}
+
+/// The player on KompozR's own engine; a failure (it can't open the media, or plays it without its sound) moves it to
+/// mpv at the position it had.
+#[kompozable]
+fn KompozScreen(source: String, title: String, on_close: Rc<dyn Fn()>, on_mpv: MutableState<Option<i64>>) {
+    use_own_engine();
+    let state = kompoz::media_player::remember_video_player_state();
+    let engine: Rc<Kompoz> = remember_keyed(source.clone(), || Rc::new(Kompoz::new(state.clone())));
+    let (opening, opened) = (state.clone(), source.clone());
+    LaunchedEffect(source.clone(), async move {
+        let source = opened;
+        // (a descriptor another app gave is lent as a copy: mpv still has the original if it takes over)
+        let uri = match crate::player::own::descriptor(&source) {
+            Some(fd) => dup_fd(fd).map_or_else(|| uri_of(&source), |d| format!("fd:{d}")),
+            None => uri_of(&source),
+        };
+        opening.open_uri(uri);
+    });
+    let now = engine.state();
+    let failed = now.error.is_some();
+    let silent = engine.sound_missing();
+    let (watch, to_mpv) = (engine.clone(), on_mpv.clone());
+    LaunchedEffect((failed, silent), async move {
+        if !failed && !silent {
+            return;
+        }
+        // (a moment for the sound's track to start before calling it missing)
+        if silent {
+            delay(600).await;
+            if !watch.sound_missing() {
+                return;
+            }
+        }
+        let at = watch.state().position_ms.max(0);
+        crate::platform::log(&format!("video: KompozR's engine can't play it ({:?}), on mpv from {at} ms", watch.state().error));
+        watch.stop();
+        to_mpv.set(Some(at));
+    });
+    let (picture, zoom) = (state.clone(), engine.zoom.clone());
+    let surface: Rc<dyn Fn(Modifier)> = Rc::new(move |m: Modifier| {
+        kompoz::media_player::VideoPlayerSurface(
+            picture.clone(),
+            modifier = m.scale(zoom.get()),
+            // (the system's own surface for now: drawn as KompozR's content the picture is green on Adreno, a
+            // KompozR fix on the way; this surface doesn't zoom, KompozR's transforms don't reach it)
+            surface_type = kompoz::media_player::VideoSurfaceType::NativeLayer,
+        );
+    });
+    PlayerView(source, title, on_close, engine as Rc<dyn Engine>, surface);
+}
+
+/// A copy of a file descriptor (none if it isn't open).
+fn dup_fd(fd: i32) -> Option<i32> {
+    use std::os::fd::{BorrowedFd, IntoRawFd};
+    if fd < 0 {
+        return None;
+    }
+    // SAFETY: the descriptor is the one Android gave the app for this video and stays open while it plays; it is only
+    // borrowed to be copied.
+    let borrowed = unsafe { BorrowedFd::borrow_raw(fd) };
+    let owned = borrowed.try_clone_to_owned().ok()?;
+    Some(owned.into_raw_fd())
+}
+
+/// The player on mpv, from `at` ms.
+#[kompozable]
+fn MpvScreen(source: String, title: String, on_close: Rc<dyn Fn()>, at: i64) {
+    let player: Option<Rc<Player>> = remember_keyed(source.clone(), || match Player::new() {
+        Ok(p) => {
+            p.open_at(&source, at);
+            Some(Rc::new(p))
+        }
+        Err(e) => {
+            crate::platform::log(&format!("video player: {e}"));
+            None
+        }
+    });
     let Some(player) = player else {
         Box(
             modifier = Modifier.fill_max_size().background(Color::Black),
@@ -61,6 +140,14 @@ pub fn PlayerScreen(source: String, title: String, on_close: Rc<dyn Fn()>) {
         );
         return;
     };
+    let p = player.clone();
+    let surface: Rc<dyn Fn(Modifier)> = Rc::new(move |m: Modifier| VideoSurface(p.clone(), m));
+    PlayerView(source, title, on_close, player as Rc<dyn Engine>, surface);
+}
+
+/// The screen over an engine: `surface` draws the picture (filling what it is given).
+#[kompozable]
+fn PlayerView(source: String, title: String, on_close: Rc<dyn Fn()>, player: Rc<dyn Engine>, surface: Rc<dyn Fn(Modifier)>) {
     // Leaving the screen stops it (Android keeps picture-in-picture's parameters: they are cleared too).
     let (stopping, leaving_activity) = (player.clone(), LocalActivity.current());
     DisposableEffect(source.clone(), move || {
@@ -78,7 +165,7 @@ pub fn PlayerScreen(source: String, title: String, on_close: Rc<dyn Fn()>) {
     // (entering picture-in-picture only pauses the activity: it plays on there).
     let stopped = player.clone();
     LifecycleEventEffect(LifecycleEvent::OnStop, on_event = move || stopped.pause());
-    let state = player.state.get();
+    let state = player.state();
     let controls = remember(|| mutable_state_of(true));
     let tracks_open = remember(|| mutable_state_of(false));
     let looping = remember(|| mutable_state_of(false));
@@ -144,7 +231,7 @@ pub fn PlayerScreen(source: String, title: String, on_close: Rc<dyn Fn()>) {
             async move {
                 s.detect_drag_gestures(move |change: &PointerInputChange, delta: Offset| {
                     let d = match d1.get() {
-                        Drag::None if delta.x.abs() > delta.y.abs() => Drag::Seek { from_ms: p2.state.get().position_ms, dx: delta.x },
+                        Drag::None if delta.x.abs() > delta.y.abs() => Drag::Seek { from_ms: p2.state().position_ms, dx: delta.x },
                         Drag::None if change.position.x < w2.get().0 / 2.0 => {
                             Drag::Brightness { from: b1.get().unwrap_or(BRIGHTNESS_START), dy: delta.y }
                         }
@@ -167,7 +254,7 @@ pub fn PlayerScreen(source: String, title: String, on_close: Rc<dyn Fn()>) {
                 })
                 .on_drag_end(move || {
                     if let Drag::Seek { from_ms, dx } = d2.get() {
-                        let st = p3.state.get();
+                        let st = p3.state();
                         p3.seek_to(from_ms + seek_from_drag(dx, w3.get().0, st.duration_ms));
                     }
                     d2.set(Drag::None);
@@ -195,7 +282,6 @@ pub fn PlayerScreen(source: String, title: String, on_close: Rc<dyn Fn()>) {
     if full.get() {
         window = window.hide_system_bars();
     }
-    let surface_player = player.clone();
     Box(
         modifier = window
             .on_size_changed(move |s: IntSize| resized.set((s.width as f32, s.height as f32)))
@@ -203,8 +289,8 @@ pub fn PlayerScreen(source: String, title: String, on_close: Rc<dyn Fn()>) {
             .pointer_input((source.clone(), 0), taps)
             .pointer_input((source.clone(), 1), drags),
         content = move || {
-            // The picture: mpv draws on a surface of its own under the controls (they show through its hole).
-            VideoSurface(surface_player.clone(), Modifier.fill_max_size().picture_in_picture_source_rect_hint());
+            // The picture (mpv's: a surface of its own under the controls, which show through its hole)
+            surface(Modifier.fill_max_size().picture_in_picture_source_rect_hint());
             if in_pip {
                 return;
             }
@@ -255,7 +341,7 @@ fn CenterLabel(text: String) {
 
 #[kompozable]
 fn Controls(
-    player: Rc<Player>,
+    player: Rc<dyn Engine>,
     state: plyg_mpv::player::PlayerState,
     title: String,
     on_close: Rc<dyn Fn()>,

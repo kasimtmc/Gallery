@@ -1,6 +1,9 @@
 //! The video player's engine: one mpv (plyg-mpv) and its state as a KompozR state, set from mpv's event thread.
 //! The picture goes to a surface the UI gives it (Android: KompozR's AndroidExternalSurface, `wid`).
 
+pub mod engine;
+pub mod own;
+
 use kompoz::prelude::*;
 use plyg_mpv::player::{OBSERVED, PlayerState};
 use plyg_mpv::{Mpv, MpvError};
@@ -78,6 +81,14 @@ impl Player {
     /// A file path, or `fd://N` (a file another app gave).
     pub fn open(&self, source: &str) {
         let _ = self.mpv.command(&["loadfile", source]);
+    }
+
+    /// A file path or `fd://N`, from `ms` in.
+    pub fn open_at(&self, source: &str, ms: i64) {
+        if ms > 0 {
+            let _ = self.mpv.set_property("start", &format!("{:.3}", ms as f64 / 1000.0));
+        }
+        self.open(source);
     }
 
     /// Stops playing and unloads the file (the screen closing: nothing plays on, whoever still holds the player).
