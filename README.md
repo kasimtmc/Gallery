@@ -3,8 +3,7 @@
 A gallery for photos and videos, written in Rust on [KompozR](https://github.com/kasimtmc/KompozR) (a
 cross-platform application framework for Rust that brings Jetpack Compose's runtime and Material 3 to Rust, with its
 own platform layers and GPU renderer). Android comes first; Linux and Windows will follow. It plays almost any video,
-edits photos with tools that run on the device, and works together with the file-moving app
-[AirLink](https://github.com/kasimtmc/AirLink).
+edits photos with tools that run on the device, and works together with [AirLink](https://github.com/kasimtmc/AirLink).
 
 Türkçesi: [README.tr.md](README.tr.md).
 
