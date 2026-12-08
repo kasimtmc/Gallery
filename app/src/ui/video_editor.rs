@@ -731,7 +731,7 @@ fn Tools(edit: VideoEdit, bar: MutableState<Bar>, selected: MutableState<Option<
                     let (ba, ea) = (b.clone(), e.clone());
                     this.item(content = move || {
                         let b = ba.clone();
-                        let plain = gallery_edit::Adjust { sharpness: 0.0, vignette: 0.0, ..ea.adjust };
+                        let plain = ea.adjust.per_pixel();
                         ToolTile(
                             Icons::Filled::Tune(),
                             string_resource(Res::string::tab_adjust()),

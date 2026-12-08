@@ -5,18 +5,21 @@
 pub mod beauty;
 mod color;
 mod crop;
+mod detail;
 mod export;
 mod geometry;
+pub mod grade;
 mod history;
 pub mod collage;
 pub mod layers;
 pub mod markup;
 mod stack;
 pub mod video;
+pub mod warp;
 pub mod watermark;
 
 pub use export::{Error, QUALITY, export, export_image, has_clear_parts, load_oriented, read_orientation, write_image};
-pub use crop::{Corner, centered_crop, move_corner};
+pub use crop::{Corner, centered_crop, move_corner, move_crop};
 pub use geometry::straighten_scale;
 pub use history::History;
 pub use stack::{Adjust, EditStack, Filter, Rect01, Tool};
@@ -44,7 +47,9 @@ pub fn render(src: &RgbaImage, stack: &EditStack, max_side: Option<u32>) -> Rgba
         }
     }
     let filter = stack.filter.map(|f| (f, stack.filter_strength));
-    color::apply_color(&mut img, &stack.adjust, filter);
+    detail::denoise(&mut img, stack.adjust.denoise);
+    color::grade(&mut img, &stack.adjust, &stack.curves, &stack.hsl, filter);
+    detail::apply(&mut img, &stack.adjust);
     color::apply_vignette(&mut img, stack.adjust.vignette);
     color::apply_sharpness(&mut img, stack.adjust.sharpness);
     img

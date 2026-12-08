@@ -249,10 +249,20 @@ first; a button shows the original while held.
 
 ### Crop, adjust, filters
 
-Free or fixed ratios (original, 1:1, 4:3, 3:2, 16:9), straighten (−45° to 45°, cropped to the largest rectangle
-inside so no empty corners show), quarter turns, flip. Adjustments run from −1 to 1, 0 doing nothing: exposure,
-contrast, highlights, shadows, temperature, tint, saturation, sharpness, vignette. Eight filters (vivid, warm, cool,
-mono, sepia, faded, drama, film) with a strength.
+**Crop.** Free, the original's, the screen's (upright or lying) or a fixed ratio, kept while a corner is dragged; the
+frame moves when dragged from inside. Straighten (−45° to 45°), perspective (horizontal, vertical), bend (as a lens
+does) and free edit, which pulls the photo's own corners and edges, are one warp (`gallery-edit/src/warp.rs`): all but
+the bend come down to where the four corners go, so it is a single projection. The result is cut to the biggest
+rectangle of the photo's shape inside, so no empty edge shows. Quarter turns and the mirror take the warp along.
+
+**Adjust.** Values run from −1 to 1, or 0 to 1 for effects there is only more or less of; 0 does nothing.
+- Light: exposure, brightness, contrast, lightness, highlights, shadows, light range, dark range.
+- Colours: saturation, vibrance, curves (all channels, red, green, blue), HSL for eight colours, warmth, tint, posterize
+  (`grade.rs`).
+- Details: fade, sharpness, clarity, vignette, grain, noise reduction, sketch, dispersion, noise (`detail.rs`). Their
+  sizes are fractions of the photo, so the preview shows what is saved (all but sharpness).
+
+Eight filters (vivid, warm, cool, mono, sepia, faded, drama, film) with a strength.
 
 ### Beautify
 
@@ -287,6 +297,9 @@ by halving it again and again, drawn back into the stroke's shape with `SrcIn`: 
 blur). Free strokes (smoothed through their midpoints), lines, arrows, boxes, ellipses; a mosaic or blur box or
 ellipse is filled. The eraser removes whole strokes it touches. While a finger draws, the stroke is the history's
 live step; letting go makes it a step. Order on the picture: photo, layers, strokes, watermark.
+
+A signature (`ui/editor/signature.rs`) is written on a pad, kept as a see-through PNG to use again, and laid on as a
+layer.
 
 ### Watermarks
 

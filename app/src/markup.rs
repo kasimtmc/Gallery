@@ -73,6 +73,15 @@ fn line(width: f32) -> DrawStyle {
     named_args!(Stroke(width = width, cap = StrokeCap::Round, join = StrokeJoin::Round)).into()
 }
 
+/// Draws plain pen lines alone, on a space `w` × `h` (a signature).
+pub fn draw_lines(s: &mut DrawScope, lines: &[Mark], w: f32, h: f32) {
+    for st in lines.iter().filter(|l| !l.points.is_empty()) {
+        let lw = (st.width * w.min(h)).max(1.0);
+        let (path, filled) = path_of(st, 0.0, 0.0, w, h, lw);
+        named_args!(s.draw_path(&path, Color::from_argb(st.color), style = if filled { Fill } else { line(lw) }));
+    }
+}
+
 /// Draws `strokes` over the picture (`scene`'s photo) at (`x`, `y`, `w`, `h`).
 pub fn draw_strokes(scope: &mut DrawScope, scene: &Scene, strokes: &[Mark], x: f32, y: f32, w: f32, h: f32) {
     if strokes.is_empty() {

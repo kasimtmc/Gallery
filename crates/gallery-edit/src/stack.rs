@@ -24,6 +24,32 @@ pub struct Adjust {
     pub sharpness: f32,
     /// Darker corners up, lighter down.
     pub vignette: f32,
+    /// The middle tones up or down, black and white staying.
+    pub brightness: f32,
+    /// All of it towards white or black.
+    pub lightness: f32,
+    /// Where the light end is: whiter up.
+    pub whites: f32,
+    /// Where the dark end is: lighter up.
+    pub blacks: f32,
+    /// Saturation, more where there is little of it.
+    pub vibrance: f32,
+    /// Fewer tones (0..=1).
+    pub posterize: f32,
+    /// Blacks lifted, colours paler (0..=1).
+    pub fade: f32,
+    /// The contrast of things with what is round them.
+    pub clarity: f32,
+    /// A film's grain (0..=1).
+    pub grain: f32,
+    /// Noise taken away (0..=1).
+    pub denoise: f32,
+    /// A pencil drawing of it (0..=1).
+    pub sketch: f32,
+    /// Colour fringes towards the edges (0..=1).
+    pub dispersion: f32,
+    /// A sensor's coloured noise (0..=1).
+    pub noise: f32,
 }
 
 /// One of [`Adjust`]'s tools, as the editor lists them.
@@ -38,20 +64,59 @@ pub enum Tool {
     Saturation,
     Sharpness,
     Vignette,
+    Brightness,
+    Lightness,
+    Whites,
+    Blacks,
+    Vibrance,
+    Posterize,
+    Fade,
+    Clarity,
+    Grain,
+    Denoise,
+    Sketch,
+    Dispersion,
+    Noise,
 }
 
 impl Tool {
-    pub const ALL: [Tool; 9] = [
+    /// The light.
+    pub const TONE: [Tool; 8] = [
         Tool::Exposure,
+        Tool::Brightness,
         Tool::Contrast,
+        Tool::Lightness,
         Tool::Highlights,
         Tool::Shadows,
-        Tool::Temperature,
-        Tool::Tint,
-        Tool::Saturation,
-        Tool::Sharpness,
-        Tool::Vignette,
+        Tool::Whites,
+        Tool::Blacks,
     ];
+    /// The colours.
+    pub const COLOR: [Tool; 5] = [Tool::Saturation, Tool::Vibrance, Tool::Temperature, Tool::Tint, Tool::Posterize];
+    /// The details and effects.
+    pub const DETAIL: [Tool; 9] = [
+        Tool::Fade,
+        Tool::Sharpness,
+        Tool::Clarity,
+        Tool::Vignette,
+        Tool::Grain,
+        Tool::Denoise,
+        Tool::Sketch,
+        Tool::Dispersion,
+        Tool::Noise,
+    ];
+
+    pub fn all() -> impl Iterator<Item = Tool> {
+        Tool::TONE.into_iter().chain(Tool::COLOR).chain(Tool::DETAIL)
+    }
+
+    /// Whether it only goes up from 0 (an effect there is more or less of).
+    pub fn one_way(self) -> bool {
+        matches!(
+            self,
+            Tool::Posterize | Tool::Fade | Tool::Grain | Tool::Denoise | Tool::Sketch | Tool::Dispersion | Tool::Noise
+        )
+    }
 }
 
 impl Adjust {
@@ -70,6 +135,19 @@ impl Adjust {
             Tool::Saturation => &mut self.saturation,
             Tool::Sharpness => &mut self.sharpness,
             Tool::Vignette => &mut self.vignette,
+            Tool::Brightness => &mut self.brightness,
+            Tool::Lightness => &mut self.lightness,
+            Tool::Whites => &mut self.whites,
+            Tool::Blacks => &mut self.blacks,
+            Tool::Vibrance => &mut self.vibrance,
+            Tool::Posterize => &mut self.posterize,
+            Tool::Fade => &mut self.fade,
+            Tool::Clarity => &mut self.clarity,
+            Tool::Grain => &mut self.grain,
+            Tool::Denoise => &mut self.denoise,
+            Tool::Sketch => &mut self.sketch,
+            Tool::Dispersion => &mut self.dispersion,
+            Tool::Noise => &mut self.noise,
         }
     }
 
@@ -77,10 +155,15 @@ impl Adjust {
         *self.clone().slot(t)
     }
 
-    /// The same with `t` set to `v` (clamped to −1..=1).
+    /// The same with `t` set to `v` (clamped to −1..=1, or 0..=1 for a one-way tool).
     pub fn with(mut self, t: Tool, v: f32) -> Adjust {
-        *self.slot(t) = v.clamp(-1.0, 1.0);
+        *self.slot(t) = v.clamp(if t.one_way() { 0.0 } else { -1.0 }, 1.0);
         self
+    }
+
+    /// Only what changes each pixel by itself (what a colour table can hold).
+    pub fn per_pixel(self) -> Adjust {
+        Adjust { sharpness: 0.0, vignette: 0.0, clarity: 0.0, grain: 0.0, denoise: 0.0, sketch: 0.0, dispersion: 0.0, noise: 0.0, ..self }
     }
 }
 
@@ -113,7 +196,15 @@ pub struct EditStack {
     pub flip_h: bool,
     /// Degrees, −45..=45 (clockwise up).
     pub straighten: f32,
+    /// Tilted in depth, −1..=1 each: the right side away up, the bottom away up.
+    pub tilt: (f32, f32),
+    /// Bent as a lens does, −1..=1 (swollen down, drawn in up).
+    pub bend: f32,
+    /// The corners pulled (top left, top right, bottom right, bottom left), fractions of the turned picture.
+    pub free: [(f32, f32); 4],
     pub adjust: Adjust,
+    pub curves: crate::grade::Curves,
+    pub hsl: crate::grade::Hsl,
     pub filter: Option<Filter>,
     /// 0..=1 of the filter.
     pub filter_strength: f32,
@@ -135,6 +226,11 @@ impl Default for EditStack {
             quarter_turns: 0,
             flip_h: false,
             straighten: 0.0,
+            tilt: (0.0, 0.0),
+            bend: 0.0,
+            free: [(0.0, 0.0); 4],
+            curves: Default::default(),
+            hsl: Default::default(),
             adjust: Adjust::default(),
             filter: None,
             filter_strength: 1.0,
@@ -152,8 +248,10 @@ impl EditStack {
             && self.crop.is_none()
             && self.quarter_turns.is_multiple_of(4)
             && !self.flip_h
-            && self.straighten == 0.0
+            && !self.has_warp()
             && self.adjust.is_identity()
+            && self.curves.is_identity()
+            && self.hsl.is_identity()
             && (self.filter.is_none() || self.filter_strength == 0.0)
             && self.layers.is_empty()
             && self.strokes.is_empty()
@@ -161,6 +259,45 @@ impl EditStack {
     }
 
     pub fn has_geometry(&self) -> bool {
-        self.crop.is_some() || !self.quarter_turns.is_multiple_of(4) || self.flip_h || self.straighten != 0.0
+        self.crop.is_some() || !self.quarter_turns.is_multiple_of(4) || self.flip_h || self.has_warp()
+    }
+
+    /// Its colours and details alone: the picture not turned, warped or cropped.
+    pub fn flat(&self) -> EditStack {
+        EditStack {
+            crop: None,
+            quarter_turns: 0,
+            flip_h: false,
+            straighten: 0.0,
+            tilt: (0.0, 0.0),
+            bend: 0.0,
+            free: [(0.0, 0.0); 4],
+            ..self.clone()
+        }
+    }
+
+    pub fn has_warp(&self) -> bool {
+        self.straighten != 0.0 || self.tilt != (0.0, 0.0) || self.bend != 0.0 || self.free != [(0.0, 0.0); 4]
+    }
+
+    /// What is shown turned clockwise, uncropped.
+    pub fn turn(&mut self) {
+        self.quarter_turns = (self.quarter_turns + if self.flip_h { 3 } else { 1 }) % 4;
+        self.tilt = (-self.tilt.1, self.tilt.0);
+        let turned = self.free.map(|(x, y)| (-y, x));
+        self.free = [turned[3], turned[0], turned[1], turned[2]];
+        self.crop = None;
+    }
+
+    /// What is shown mirrored.
+    pub fn mirror(&mut self) {
+        self.flip_h = !self.flip_h;
+        self.straighten = -self.straighten;
+        self.tilt.0 = -self.tilt.0;
+        let f = self.free.map(|(x, y)| (-x, y));
+        self.free = [f[1], f[0], f[3], f[2]];
+        if let Some(c) = &mut self.crop {
+            c.x = 1.0 - c.x - c.w;
+        }
     }
 }

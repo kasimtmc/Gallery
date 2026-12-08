@@ -168,17 +168,17 @@ fn shape_name(s: Shape) -> StringResource {
 }
 
 #[kompozable]
-pub fn MarkupTools(ui: MarkupUi) {
+pub fn MarkupTools(ui: MarkupUi, on_sign: Rc<dyn Fn()>) {
     let (pen, erasing) = (ui.pen.get(), ui.erasing.get());
     Column(
         modifier = Modifier.fill_max_width().padding_hv(0.dp(), 8.dp()),
         vertical_arrangement = Arrangement::spaced_by(6.dp()),
         content = move || {
-            let u = ui.clone();
+            let (u, sign) = (ui.clone(), on_sign.clone());
             Box(
                 modifier = Modifier.padding_hv(12.dp(), 0.dp()),
                 content = move || {
-                    let u = u.clone();
+                    let (u, sign) = (u.clone(), sign.clone());
                     TileRow(Rc::new(move |row: &mut LazyListScope| {
                         for p in Pen::ALL {
                             let u = u.clone();
@@ -206,6 +206,10 @@ pub fn MarkupTools(ui: MarkupUi) {
                                 Rc::new(move || u2.erasing.set(true)),
                                 selected = u.erasing.get(),
                             );
+                        });
+                        let sign = sign.clone();
+                        row.item(content = move || {
+                            ToolTile(Icons::Filled::Draw(), string_resource(Res::string::signature()), tint::PURPLE, sign.clone());
                         });
                     }));
                 },

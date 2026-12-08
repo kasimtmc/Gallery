@@ -7,9 +7,11 @@ mod beauty;
 mod crop;
 pub(crate) mod filters;
 mod font_picker;
+mod grade;
 pub(crate) mod layers;
 mod markup;
 pub(crate) mod save;
+mod signature;
 mod sticker_page;
 mod watermark;
 pub mod tiles;
@@ -118,6 +120,7 @@ pub fn Editor(item: MediaItem, items: Arc<[MediaItem]>, on_close: Rc<dyn Fn()>) 
     let saving = remember(|| mutable_state_of(Saving::No));
     let wm_ctx = watermark::remember_ctx(item.clone());
     let wm_editing = remember(|| mutable_state_of(false));
+    let crop_ui = crop::remember_crop_ui();
     let layer_ui = layers::remember_layer_ui();
     let markup_ui = markup::remember_markup_ui();
     let beauty_ui = beauty::remember_beauty_ui();
@@ -143,13 +146,20 @@ pub fn Editor(item: MediaItem, items: Arc<[MediaItem]>, on_close: Rc<dyn Fn()>) 
     };
     let source = bases.get().preview(shown.base);
     let rendered = remember(|| mutable_state_of(None::<Arc<RgbaImage>>));
+    // pulling the photo's corners: all of it shown with room round it (`rendered_whole`: what is shown is that)
+    let whole = tab.get() == Tab::Crop && crop_ui.tool.get() == crop::CropTool::Free;
+    let rendered_whole = remember(|| mutable_state_of(false));
     let src_key = source.as_ref().map_or(0, |s| Arc::as_ptr(s) as usize);
-    LaunchedEffect((src_key, shown.clone()), async {
+    LaunchedEffect((src_key, shown.clone(), whole), async {
         let Some(src) = source.clone() else { return };
         delay(30).await; // (a burst of slider moves renders once)
         let stack = shown.clone();
-        let out = with_context_background(Dispatchers::IO, move || async move { Arc::new(render(&src, &stack, None)) }).await;
+        let out = with_context_background(Dispatchers::IO, move || async move {
+            Arc::new(if whole { gallery_edit::warp::whole(&render(&src, &stack.flat(), None), &stack) } else { render(&src, &stack, None) })
+        })
+        .await;
         rendered.set(Some(out));
+        rendered_whole.set(whole);
     });
     let close = on_close.clone();
     let ask = asking_discard.clone();
@@ -279,7 +289,11 @@ pub fn Editor(item: MediaItem, items: Arc<[MediaItem]>, on_close: Rc<dyn Fn()>) 
                     if tab.get() == Tab::Crop
                         && let Some(img) = rendered.get()
                     {
-                        crop::CropFrame(history.clone(), img.width(), img.height());
+                        match (whole, rendered_whole.get()) {
+                            (true, true) => crop::FreeFrame(history.clone(), img.width(), img.height()),
+                            (false, false) => crop::CropFrame(history.clone(), crop_ui.clone(), img.width(), img.height()),
+                            _ => {}
+                        }
                     }
                     if tab.get() == Tab::Ai
                         && let Some(img) = source.clone()
@@ -312,11 +326,18 @@ pub fn Editor(item: MediaItem, items: Arc<[MediaItem]>, on_close: Rc<dyn Fn()>) 
                 );
             }
             match tab.get() {
-                Tab::Crop => crop::CropTools(history.clone(), source.clone().map(|s| (s.width(), s.height()))),
+                Tab::Crop => crop::CropTools(history.clone(), crop_ui.clone(), source.clone().map(|s| (s.width(), s.height()))),
                 Tab::Adjust => adjust::AdjustTools(history.clone()),
                 Tab::Filters => filters::FilterTools(history.clone(), source.clone()),
                 Tab::Layers => layers::LayersTools(history.clone(), layer_ui.clone()),
-                Tab::Markup => markup::MarkupTools(markup_ui.clone()),
+                Tab::Markup => {
+                    // (a signature is a layer: written, then placed in their tab)
+                    let (t, page) = (tab.clone(), layer_ui.page.clone());
+                    markup::MarkupTools(markup_ui.clone(), Rc::new(move || {
+                        t.set(Tab::Layers);
+                        page.set(layers::Page::Signature);
+                    }))
+                }
                 Tab::Beauty => {
                     beauty::FindFaces(history.clone(), bases.clone(), beauty_ui.clone());
                     beauty::BeautyTools(history.clone(), beauty_ui.clone());

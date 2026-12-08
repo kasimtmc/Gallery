@@ -1,4 +1,5 @@
-//! The Adjust tab: the tools in a row, one slider for the chosen one (its drag shown live, one undo step).
+//! The Adjust tab: light, colours, details; each one's tools in a row, one slider for the chosen one (its drag shown
+//! live, one undo step), or the curves' and the colours' own panels (`grade.rs`).
 
 use crate::Res;
 use gallery_edit::{History, Tool};
@@ -16,6 +17,19 @@ pub(crate) fn icon(t: Tool) -> ImageVector {
         Tool::Saturation => Icons::Filled::Opacity(),
         Tool::Sharpness => Icons::Filled::Details(),
         Tool::Vignette => Icons::Filled::Vignette(),
+        Tool::Brightness => Icons::Filled::Brightness6(),
+        Tool::Lightness => Icons::Filled::LightMode(),
+        Tool::Whites => Icons::Filled::BrightnessHigh(),
+        Tool::Blacks => Icons::Filled::DarkMode(),
+        Tool::Vibrance => Icons::Filled::AutoAwesome(),
+        Tool::Posterize => Icons::Filled::FilterNone(),
+        Tool::Fade => Icons::Filled::Cloud(),
+        Tool::Clarity => Icons::Filled::Diamond(),
+        Tool::Grain => Icons::Filled::Grain(),
+        Tool::Denoise => Icons::Filled::Deblur(),
+        Tool::Sketch => Icons::Filled::Draw(),
+        Tool::Dispersion => Icons::Filled::Looks(),
+        Tool::Noise => Icons::Filled::Texture(),
     }
 }
 
@@ -30,59 +44,133 @@ pub(crate) fn label(t: Tool) -> StringResource {
         Tool::Saturation => Res::string::tool_saturation(),
         Tool::Sharpness => Res::string::tool_sharpness(),
         Tool::Vignette => Res::string::tool_vignette(),
+        Tool::Brightness => Res::string::tool_brightness(),
+        Tool::Lightness => Res::string::tool_lightness(),
+        Tool::Whites => Res::string::tool_whites(),
+        Tool::Blacks => Res::string::tool_blacks(),
+        Tool::Vibrance => Res::string::tool_vibrance(),
+        Tool::Posterize => Res::string::tool_posterize(),
+        Tool::Fade => Res::string::tool_fade(),
+        Tool::Clarity => Res::string::tool_clarity(),
+        Tool::Grain => Res::string::tool_grain(),
+        Tool::Denoise => Res::string::tool_denoise(),
+        Tool::Sketch => Res::string::tool_sketch(),
+        Tool::Dispersion => Res::string::tool_dispersion(),
+        Tool::Noise => Res::string::tool_noise(),
+    }
+}
+
+/// What can be chosen in the tab.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Pick {
+    Tool(Tool),
+    Curve,
+    Hsl,
+}
+
+/// A section's tools.
+fn picks(section: usize) -> Vec<Pick> {
+    match section {
+        0 => Tool::TONE.map(Pick::Tool).to_vec(),
+        1 => {
+            let mut v = Tool::COLOR.map(Pick::Tool).to_vec();
+            v.insert(2, Pick::Curve);
+            v.insert(3, Pick::Hsl);
+            v
+        }
+        _ => Tool::DETAIL.map(Pick::Tool).to_vec(),
     }
 }
 
 #[kompozable]
 pub fn AdjustTools(history: MutableState<History>) {
-    let tool = remember(|| mutable_state_of(Tool::Exposure));
-    let value = history.get().shown().adjust.get(tool.get());
+    let section = remember(|| mutable_state_of(0usize));
+    let pick = remember(|| mutable_state_of(Pick::Tool(Tool::Exposure)));
     Column(
         modifier = Modifier.fill_max_width().padding_hv(16.dp(), 8.dp()),
         content = move || {
-            let (h1, h2, t) = (history.clone(), history.clone(), tool.get());
+            match pick.get() {
+                Pick::Tool(t) => ToolSlider(history.clone(), t),
+                Pick::Curve => super::grade::CurvePanel(history.clone()),
+                Pick::Hsl => super::grade::HslPanel(history.clone()),
+            }
+            let (sec, p) = (section.clone(), pick.clone());
             Row(
-                modifier = Modifier.fill_max_width(),
-                vertical_alignment = Alignment::CenterVertically,
+                modifier = Modifier.fill_max_width().padding_sides(bottom = 8.dp()),
+                horizontal_arrangement = Arrangement::spaced_by(8.dp()),
                 content = move || {
-                    Text(string_resource(label(t)), color = Color::White, modifier = Modifier.weight(1.0));
-                    Text(format!("{:+.0}", value * 100.0), color = Color::White);
-                },
-            );
-            ValueSlider(
-                value,
-                on_value_change = move |v| {
-                    let mut h = h1.get();
-                    let mut s = h.shown().clone();
-                    s.adjust = s.adjust.with(t, v);
-                    h.set_live(s);
-                    h1.set(h);
-                },
-                value_range = -1.0..=1.0,
-                on_value_change_finished = Some(std::rc::Rc::new(move || {
-                    let mut h = h2.get();
-                    h.commit_live();
-                    h2.set(h);
-                })),
-            );
-            let (tool, history) = (tool.clone(), history.clone());
-            super::tiles::TileRow(std::rc::Rc::new(move |this: &mut LazyListScope| {
-                for x in Tool::ALL {
-                    let (tool, history) = (tool.clone(), history.clone());
-                    this.item(content = move || {
-                        let changed = history.get().shown().adjust.get(x) != 0.0;
-                        let t = tool.clone();
-                        super::tiles::ToolTile(
-                            icon(x),
-                            string_resource(label(x)),
-                            Color::White,
-                            std::rc::Rc::new(move || t.set(x)),
-                            selected = tool.get() == x,
-                            marked = changed,
+                    let names = [Res::string::adjust_light(), Res::string::adjust_colors(), Res::string::adjust_details()];
+                    for (i, name) in names.into_iter().enumerate() {
+                        let (s2, p) = (sec.clone(), p.clone());
+                        FilterChip(
+                            selected = sec.get() == i,
+                            on_click = move || {
+                                s2.set(i);
+                                p.set(picks(i)[0]);
+                            },
+                            label = move || Text(string_resource(name.clone())),
                         );
-                    });
-                }
-            }));
+                    }
+                },
+            );
+            let (pick, history, now) = (pick.clone(), history.clone(), section.get());
+            // (each section's row starts at its first tool)
+            key(&now, || {
+                let (pick, history) = (pick.clone(), history.clone());
+                super::tiles::TileRow(std::rc::Rc::new(move |this: &mut LazyListScope| {
+                    for x in picks(now) {
+                        let (pick, history) = (pick.clone(), history.clone());
+                        this.item(content = move || {
+                            let h = history.get();
+                            let s = h.shown();
+                            let (icon, name, used) = match x {
+                                Pick::Tool(t) => (icon(t), label(t), s.adjust.get(t) != 0.0),
+                                Pick::Curve => (Icons::AutoMirrored::Filled::ShowChart(), Res::string::tool_curve(), !s.curves.is_identity()),
+                                Pick::Hsl => (Icons::Filled::Palette(), Res::string::tool_hsl(), !s.hsl.is_identity()),
+                            };
+                            let p = pick.clone();
+                            super::tiles::ToolTile(
+                                icon,
+                                string_resource(name),
+                                Color::White,
+                                std::rc::Rc::new(move || p.set(x)),
+                                selected = pick.get() == x,
+                                marked = used,
+                            );
+                        });
+                    }
+                }));
+            });
         },
+    );
+}
+
+#[kompozable]
+fn ToolSlider(history: MutableState<History>, t: Tool) {
+    let value = history.get().shown().adjust.get(t);
+    let (h1, h2) = (history.clone(), history.clone());
+    Row(
+        modifier = Modifier.fill_max_width(),
+        vertical_alignment = Alignment::CenterVertically,
+        content = move || {
+            Text(string_resource(label(t)), color = Color::White, modifier = Modifier.weight(1.0));
+            Text(if t.one_way() { format!("{:.0}", value * 100.0) } else { format!("{:+.0}", value * 100.0) }, color = Color::White);
+        },
+    );
+    ValueSlider(
+        value,
+        on_value_change = move |v| {
+            let mut h = h1.get();
+            let mut s = h.shown().clone();
+            s.adjust = s.adjust.with(t, v);
+            h.set_live(s);
+            h1.set(h);
+        },
+        value_range = if t.one_way() { 0.0..=1.0 } else { -1.0..=1.0 },
+        on_value_change_finished = Some(std::rc::Rc::new(move || {
+            let mut h = h2.get();
+            h.commit_live();
+            h2.set(h);
+        })),
     );
 }

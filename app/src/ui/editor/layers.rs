@@ -31,6 +31,7 @@ pub enum Page {
     Photo { cut: bool },
     Shapes,
     Emoji,
+    Signature,
 }
 
 /// The tab's own state: the chosen layer, the page open, a cut-out being made.
@@ -226,12 +227,13 @@ pub fn LayersTools(history: MutableState<History>, ui: LayerUi) {
                 None => {
                     let (ui, history) = (ui.clone(), history.clone());
                     TileRow(Rc::new(move |row: &mut LazyListScope| {
-                        let items: [AddTool; 5] = [
+                        let items: [AddTool; 6] = [
                             (Res::string::layer_photo(), || Icons::Filled::AddPhotoAlternate(), tint::CYAN, Page::Photo { cut: false }),
                             (Res::string::layer_sticker(), || Icons::Filled::Interests(), tint::PINK, Page::Shapes),
                             (Res::string::layer_emoji(), || Icons::Filled::EmojiEmotions(), tint::YELLOW, Page::Emoji),
                             (Res::string::layer_cutout(), || Icons::Filled::ContentCut(), tint::GREEN, Page::Photo { cut: true }),
                             (Res::string::layer_text(), || Icons::Filled::TextFields(), tint::PURPLE, Page::None),
+                            (Res::string::signature(), || Icons::Filled::Draw(), tint::BLUE, Page::Signature),
                         ];
                         for (label, icon, color, page) in items {
                             let (ui, h) = (ui.clone(), history.clone());
@@ -477,6 +479,7 @@ pub fn LayersPage(history: MutableState<History>, ui: LayerUi, items: Arc<[Media
         Page::Photo { cut: true } => Res::string::layer_cutout(),
         Page::Shapes => Res::string::layer_sticker(),
         Page::Emoji => Res::string::layer_emoji(),
+        Page::Signature => Res::string::signature(),
         Page::None => Res::string::layer_text(),
     });
     Column(
@@ -530,6 +533,13 @@ pub fn LayersPage(history: MutableState<History>, ui: LayerUi, items: Arc<[Media
                     Rc::new(move |e: String| {
                         ui.page.set(Page::None);
                         add(&h, &ui, Layer::new(Content::Emoji(e), 0.22));
+                    })
+                }),
+                Page::Signature => super::signature::SignaturePage({
+                    let (h, ui) = (history.clone(), ui.clone());
+                    Rc::new(move |path: String| {
+                        ui.page.set(Page::None);
+                        add(&h, &ui, Layer::new(Content::Cutout { path }, 0.4));
                     })
                 }),
                 Page::None => {}
@@ -620,6 +630,21 @@ fn EmojiGrid(on_pick: Rc<dyn Fn(String)>) {
     );
 }
 
+/// `img` without its see-through margins; none if nothing is on it.
+pub(super) fn trimmed(img: &::image::RgbaImage) -> Option<::image::RgbaImage> {
+    let (w, h) = img.dimensions();
+    let (mut x0, mut y0, mut x1, mut y1) = (w, h, 0, 0);
+    for (x, y, p) in img.enumerate_pixels() {
+        if p[3] > 16 {
+            x0 = x0.min(x);
+            y0 = y0.min(y);
+            x1 = x1.max(x);
+            y1 = y1.max(y);
+        }
+    }
+    (x1 > x0 && y1 > y0).then(|| ::image::imageops::crop_imm(img, x0, y0, x1 - x0 + 1, y1 - y0 + 1).to_image())
+}
+
 /// The photo's subject cut out by the AI (its background gone), kept as a sticker file, laid over the picture.
 fn cut_out(scope: &CoroutineScope, history: &MutableState<History>, ui: &LayerUi, item: MediaItem) {
     let models = gallery_ai::Models::at(crate::platform::bridge().models_dir());
@@ -637,20 +662,7 @@ fn cut_out(scope: &CoroutineScope, history: &MutableState<History>, ui: &LayerUi
             let matte = gallery_ai::background::matte(&models, &img).ok()?;
             let cut = gallery_ai::background::cut_out(&img, &matte);
             // (only what is left of it: its see-through margins cropped)
-            let (w, h) = cut.dimensions();
-            let (mut x0, mut y0, mut x1, mut y1) = (w, h, 0, 0);
-            for (x, y, p) in cut.enumerate_pixels() {
-                if p[3] > 16 {
-                    x0 = x0.min(x);
-                    y0 = y0.min(y);
-                    x1 = x1.max(x);
-                    y1 = y1.max(y);
-                }
-            }
-            if x1 <= x0 || y1 <= y0 {
-                return None;
-            }
-            let cropped = ::image::imageops::crop_imm(&cut, x0, y0, x1 - x0 + 1, y1 - y0 + 1).to_image();
+            let cropped = trimmed(&cut)?;
             let dir = crate::platform::bridge().data_dir().join("stickers");
             let _ = std::fs::create_dir_all(&dir);
             let file = dir.join(format!("{}.png", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_millis()));

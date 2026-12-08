@@ -27,6 +27,11 @@ pub fn centered_crop(ratio: f32, w: f32, h: f32) -> Rect01 {
     }
 }
 
+/// `r` moved whole by (`dx`, `dy`) (fractions), inside the picture.
+pub fn move_crop(r: Rect01, dx: f32, dy: f32) -> Rect01 {
+    Rect01 { x: (r.x + dx).clamp(0.0, (1.0 - r.w).max(0.0)), y: (r.y + dy).clamp(0.0, (1.0 - r.h).max(0.0)), ..r }
+}
+
 /// `r` with `corner` moved by (`dx`, `dy`) (fractions); the opposite corner stays.
 pub fn move_corner(r: Rect01, corner: Corner, dx: f32, dy: f32, ratio: Option<f32>, w: f32, h: f32) -> Rect01 {
     let (mut l, mut t, mut rr, mut b) = (r.x, r.y, r.x + r.w, r.y + r.h);

@@ -1,8 +1,7 @@
-//! Turning, flipping, straightening (cropped to the biggest rectangle of the same shape inside) and cropping.
+//! Turning, flipping and cropping (between them the straightening and the other warps, `warp.rs`).
 
 use crate::{EditStack, Rect01};
 use image::{RgbaImage, imageops};
-use rayon::prelude::*;
 
 /// The scale of the biggest rectangle of a w × h picture's shape inside it turned by `degrees`.
 pub fn straighten_scale(w: f32, h: f32, degrees: f32) -> f32 {
@@ -11,7 +10,7 @@ pub fn straighten_scale(w: f32, h: f32, degrees: f32) -> f32 {
     (w / (w * c + h * s)).min(h / (w * s + h * c))
 }
 
-fn bilinear(src: &RgbaImage, x: f32, y: f32) -> [f32; 4] {
+pub(crate) fn bilinear(src: &RgbaImage, x: f32, y: f32) -> [f32; 4] {
     let (w, h) = (src.width() as i32, src.height() as i32);
     let (x0, y0) = (x.floor(), y.floor());
     let (fx, fy) = (x - x0, y - y0);
@@ -26,29 +25,6 @@ fn bilinear(src: &RgbaImage, x: f32, y: f32) -> [f32; 4] {
     out
 }
 
-fn straighten(src: &RgbaImage, degrees: f32) -> RgbaImage {
-    let (w, h) = (src.width() as f32, src.height() as f32);
-    let s = straighten_scale(w, h, degrees);
-    let (ow, oh) = (((w * s).floor() as u32).max(1), ((h * s).floor() as u32).max(1));
-    let t = degrees.to_radians();
-    let (c, sn) = (t.cos(), t.sin());
-    let (cx, cy, ocx, ocy) = (w / 2.0, h / 2.0, ow as f32 / 2.0, oh as f32 / 2.0);
-    let mut out = RgbaImage::new(ow, oh);
-    out.par_chunks_mut(ow as usize * 4).enumerate().for_each(|(y, row)| {
-        for x in 0..ow as usize {
-            // the output pixel's center, turned back into the source
-            let (dx, dy) = (x as f32 + 0.5 - ocx, y as f32 + 0.5 - ocy);
-            let sx = c * dx + sn * dy + cx - 0.5;
-            let sy = -sn * dx + c * dy + cy - 0.5;
-            let p = bilinear(src, sx, sy);
-            for i in 0..4 {
-                row[x * 4 + i] = p[i].round().clamp(0.0, 255.0) as u8;
-            }
-        }
-    });
-    out
-}
-
 fn crop(src: RgbaImage, r: Rect01) -> RgbaImage {
     let (w, h) = (src.width() as f32, src.height() as f32);
     let x = (r.x.clamp(0.0, 1.0) * w).round() as u32;
@@ -58,7 +34,8 @@ fn crop(src: RgbaImage, r: Rect01) -> RgbaImage {
     imageops::crop_imm(&src, x.min(src.width() - 1), y.min(src.height() - 1), cw, ch).to_image()
 }
 
-pub fn apply(src: &RgbaImage, stack: &EditStack) -> RgbaImage {
+/// `src` with its quarter turns and flip.
+pub(crate) fn upright(src: &RgbaImage, stack: &EditStack) -> RgbaImage {
     let mut img = match stack.quarter_turns % 4 {
         1 => imageops::rotate90(src),
         2 => imageops::rotate180(src),
@@ -68,8 +45,13 @@ pub fn apply(src: &RgbaImage, stack: &EditStack) -> RgbaImage {
     if stack.flip_h {
         imageops::flip_horizontal_in_place(&mut img);
     }
-    if stack.straighten != 0.0 {
-        img = straighten(&img, stack.straighten.clamp(-45.0, 45.0));
+    img
+}
+
+pub fn apply(src: &RgbaImage, stack: &EditStack) -> RgbaImage {
+    let mut img = upright(src, stack);
+    if stack.has_warp() {
+        img = crate::warp::apply(&img, stack);
     }
     if let Some(r) = stack.crop {
         img = crop(img, r);

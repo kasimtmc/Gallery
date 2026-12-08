@@ -1,6 +1,7 @@
 //! Light and color, per pixel (sRGB values as 0..=1); the filters are made of the same tools; then the vignette and
 //! the sharpness, which look at the picture around a pixel.
 
+use crate::grade::{Curves, Hsl};
 use crate::{Adjust, Filter};
 use image::RgbaImage;
 use rayon::prelude::*;
@@ -43,6 +44,19 @@ fn tools(mut v: [f32; 3], a: &Adjust) -> [f32; 3] {
         let k = 2f32.powf(a.exposure * 1.5);
         v = v.map(|c| c * k);
     }
+    if a.brightness != 0.0 {
+        let k = 2f32.powf(-a.brightness);
+        v = v.map(|c| if c > 0.0 && c < 1.0 { c.powf(k) } else { c });
+    }
+    if a.lightness != 0.0 {
+        let k = a.lightness * 0.5;
+        v = v.map(|c| if k > 0.0 { c + (1.0 - c) * k } else { c * (1.0 + k) });
+    }
+    if a.whites != 0.0 || a.blacks != 0.0 {
+        // (the ends of the range moved in or out, the other end staying)
+        let (lo, hi) = (-a.blacks * 0.2, 1.0 - a.whites * 0.25);
+        v = v.map(|c| (c - lo) / (hi - lo));
+    }
     if a.temperature != 0.0 || a.tint != 0.0 {
         v[0] *= 1.0 + a.temperature * 0.15;
         v[2] *= 1.0 - a.temperature * 0.15;
@@ -59,6 +73,26 @@ fn tools(mut v: [f32; 3], a: &Adjust) -> [f32; 3] {
     if a.saturation != 0.0 {
         let l = luma(v);
         v = v.map(|c| l + (c - l) * (1.0 + a.saturation));
+    }
+    if a.vibrance != 0.0 {
+        let l = luma(v);
+        let spread = (v[0].max(v[1]).max(v[2]) - v[0].min(v[1]).min(v[2])).clamp(0.0, 1.0);
+        let k = 1.0 + a.vibrance * (1.0 - spread);
+        v = v.map(|c| l + (c - l) * k);
+    }
+    v
+}
+
+/// What goes on last: faded, then fewer tones.
+fn finish(mut v: [f32; 3], a: &Adjust) -> [f32; 3] {
+    if a.fade > 0.0 {
+        let l = luma(v);
+        v = v.map(|c| (c + (l - c) * a.fade * 0.3) * (1.0 - a.fade * 0.25) + a.fade * 0.2);
+    }
+    if a.posterize > 0.0 {
+        // (24 steps down to 3)
+        let n = (24.0 * (1.0f32 / 8.0).powf(a.posterize)).round() - 1.0;
+        v = v.map(|c| (c.clamp(0.0, 1.0) * n).round() / n);
     }
     v
 }
@@ -77,18 +111,31 @@ fn filtered(v: [f32; 3], look: &Look) -> [f32; 3] {
 
 /// The per-pixel tools and the filter (blended by `strength`).
 pub fn apply_color(img: &mut RgbaImage, a: &Adjust, filter: Option<(Filter, f32)>) {
+    grade(img, a, &Curves::default(), &Hsl::default(), filter)
+}
+
+/// [`apply_color`] with the colours' own changes and the curves between the tools and the filter.
+pub(crate) fn grade(img: &mut RgbaImage, a: &Adjust, curves: &Curves, hsl: &Hsl, filter: Option<(Filter, f32)>) {
+    let (tables, hsl) = (curves.tables(), (!hsl.is_identity()).then_some(hsl));
     let look = filter.map(|(f, s)| (look(f), s.clamp(0.0, 1.0)));
-    let plain = Adjust { sharpness: 0.0, vignette: 0.0, ..*a };
-    if plain.is_identity() && look.is_none() {
+    let plain = a.per_pixel();
+    if plain.is_identity() && look.is_none() && tables.is_none() && hsl.is_none() {
         return;
     }
     img.par_chunks_mut(4).for_each(|p| {
         let mut v = [p[0] as f32 / 255.0, p[1] as f32 / 255.0, p[2] as f32 / 255.0];
         v = tools(v, &plain);
+        if let Some(h) = hsl {
+            v = h.apply(v);
+        }
+        if let Some(t) = &tables {
+            v = t.apply(v);
+        }
         if let Some((look, s)) = &look {
             let f = filtered(v.map(|c| c.clamp(0.0, 1.0)), look);
             v = [0, 1, 2].map(|i| v[i] * (1.0 - s) + f[i] * s);
         }
+        v = finish(v, &plain);
         for i in 0..3 {
             p[i] = (v[i] * 255.0).round().clamp(0.0, 255.0) as u8;
         }

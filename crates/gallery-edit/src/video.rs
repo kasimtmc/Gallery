@@ -60,7 +60,7 @@ impl VideoEdit {
 
     /// Its colours are changed (the table is needed).
     pub fn has_color(&self) -> bool {
-        let plain = Adjust { sharpness: 0.0, vignette: 0.0, ..self.adjust };
+        let plain = self.adjust.per_pixel();
         !plain.is_identity() || self.filter.is_some()
     }
 
