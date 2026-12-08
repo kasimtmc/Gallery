@@ -3,14 +3,20 @@
 //! moves the page down and fades the viewer to the grid under it: let go past a fifth of the height, it closes;
 //! before, it springs back. When the library changes under
 //! it (a delete), it stays on the same item, or the next one; it closes when none is left.
+//!
+//! It opens out of the item's cell in the grid and closes into the cell of the item on screen (`flight.rs`); with no
+//! cell to go to (opened from another app) it fades.
 
 use crate::Res;
 use crate::state::Library;
 use crate::thumbs::{ThumbState, remember_thumbnail};
+use crate::ui::flight::{self, Pose};
 use crate::ui::info_sheet::InfoSheet;
 use crate::ui::labels::full_date;
 use gallery_index::{MediaItem, MediaKind, viewer_index_after_removal};
 use kompoz::prelude::*;
+use kompoz::ui::draw::{ContentDrawScope, DrawScope};
+use kompoz::ui::layout::GraphicsLayerScope;
 use kompoz::coil::{ImageData, StateListener};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -44,9 +50,8 @@ pub fn Viewer(
     let springing = animate_float_as_state(if pulling.get() { pull.get() } else { 0.0 });
     let y = if pulling.get() { pull.get() } else { springing.get() };
     let progress = (y / height.get().max(1.0)).clamp(0.0, 1.0);
+    let scale = 1.0 - 0.25 * progress;
     let info = remember(|| mutable_state_of(false));
-    let close_back = on_close.clone();
-    BackHandler(on_back = move || close_back());
     // The viewer pages through what it was opened on: the trash's items if opened in the trash, else the others; an
     // item that leaves that (deleted, trashed, restored) is gone from it.
     let in_trash = remember_keyed(opened, || {
@@ -54,6 +59,11 @@ pub fn Viewer(
     });
     let by_id: Rc<HashMap<i64, usize>> = remember_keyed((Arc::as_ptr(&library.items) as *const u8 as usize, in_trash), || {
         Rc::new(library.items.iter().enumerate().filter(|(_, i)| i.trashed == in_trash).map(|(x, i)| (i.id, x)).collect())
+    });
+    // the cell it opens out of
+    let first = remember_keyed(opened, || {
+        let item = ids.get(start).and_then(|id| by_id.get(id)).map(|&x| &library.items[x])?;
+        Some((flight::place(item.id)?, flight::shape(item)))
     });
     // The library changed: keep to the same item, or the next; close if nothing is left.
     let close = on_close.clone();
@@ -82,16 +92,89 @@ pub fn Viewer(
         crate::platform::set_shown(&shown);
     });
     DisposableEffect((), || on_dispose(|| crate::platform::set_shown(&[])));
+    // Its way from and to the grid: 0 in the cell, 1 here; the cell, and the picture's shape.
+    let way = remember_keyed(opened, || Animatable(if first.is_some() { 0.0f32 } else { 1.0 }));
+    let from = remember_keyed(opened, || mutable_state_of(first));
+    // (the bars wait for its end)
+    let flying = remember_keyed(opened, || mutable_state_of(first.is_some()));
+    let leaving = remember_keyed(opened, || mutable_state_of(false));
+    let (w, f, l) = (way.clone(), flying.clone(), leaving.clone());
+    let first_id = ids.get(start).copied();
+    LaunchedEffect(opened, async move {
+        if f.get() {
+            // (its cell empties once the picture is off it: till then the grid's stands in for one not read yet)
+            w.animate_to(
+                1.0,
+                animation_spec = Arc::new(tween(flight::MILLIS)),
+                block = Some(Box::new(move |a: &Animatable<f32, AnimationVector1D>| {
+                    if a.value() > 0.15 {
+                        flight::set_away(first_id);
+                    }
+                })),
+            )
+            .await;
+            if !l.get() {
+                f.set(false);
+            }
+        }
+    });
+    // The grid under it follows: the item on screen has its cell there, empty.
+    let settled = shown.get().get(pager.settled_page() as usize).copied();
+    let still = !flying.get();
+    LaunchedEffect((settled, still), async move {
+        if still && let Some(id) = settled {
+            flight::reveal(id);
+            flight::set_away(Some(id));
+        }
+    });
+    DisposableEffect((), || on_dispose(|| flight::set_away(None)));
+    let scope = remember_coroutine_scope();
+    let request_close: Rc<dyn Fn()> = {
+        let (way, from, flying, leaving, pager, current, done) =
+            (way.clone(), from.clone(), flying.clone(), leaving.clone(), pager.clone(), current.clone(), on_close.clone());
+        Rc::new(move || {
+            if leaving.get() {
+                return;
+            }
+            leaving.set(true);
+            flying.set(true);
+            let (way, from, pager, current, done) = (way.clone(), from.clone(), pager.clone(), current.clone(), done.clone());
+            scope.launch(async move {
+                if pager.is_scroll_in_progress() {
+                    pager.request_scroll_to_page(pager.current_page());
+                }
+                if let Some(item) = current {
+                    if flight::place(item.id).is_none() {
+                        // (the grid scrolls to it in its next frame)
+                        flight::reveal(item.id);
+                        with_frame_nanos(|_| ()).await;
+                        with_frame_nanos(|_| ()).await;
+                    }
+                    let cell = flight::place(item.id);
+                    flight::set_away(cell.map(|_| item.id));
+                    from.set(cell.map(|c| (c, flight::shape(&item))));
+                }
+                way.animate_to(0.0, animation_spec = Arc::new(tween(flight::MILLIS))).await;
+                flight::set_away(None);
+                done();
+            });
+        })
+    };
+    let back = request_close.clone();
+    BackHandler(on_back = move || back());
     let mut window = Modifier
         .fill_max_size()
-        .background(Color::Black.copy(alpha = 1.0 - progress))
+        .draw_behind({
+            let way = way.clone();
+            move |s: &mut DrawScope<'_>| s.draw_rect(Color::Black.copy(alpha = (1.0 - progress) * way.value()))
+        })
         .on_size_changed({
             let h = height.clone();
             move |s: IntSize| h.set(s.height as f32)
         });
-    if !zoomed.get() {
+    if !zoomed.get() && !leaving.get() {
         let (p1, p2, p3, d1, d2, d3, h, close) =
-            (pull.clone(), pull.clone(), pull.clone(), pulling.clone(), pulling.clone(), pulling.clone(), height.clone(), on_close.clone());
+            (pull.clone(), pull.clone(), pull.clone(), pulling.clone(), pulling.clone(), pulling.clone(), height.clone(), request_close.clone());
         window = window.pointer_input(("pull", shown.get().len()), move |s: kompoz::ui::input::PointerInputScope| {
             let (p1, p2, p3, d1, d2, d3, h, close) = (p1.clone(), p2.clone(), p3.clone(), d1.clone(), d2.clone(), d3.clone(), h.clone(), close.clone());
             async move {
@@ -103,9 +186,10 @@ pub fn Viewer(
                     .on_drag_end(move || {
                         // past a fifth of the height: closed; else back
                         if p3.get() > h.get() / 5.0 {
-                            close();
+                            close(); // (from where it was let go)
+                        } else {
+                            d2.set(false);
                         }
-                        d2.set(false);
                     })
                     .on_drag_cancel(move || d3.set(false))
                     .await
@@ -113,16 +197,52 @@ pub fn Viewer(
         });
     }
     let pulled = progress > 0.0;
+    let wide = zoomed.clone();
+    let end = move |size: Size, picture: Size| {
+        // (zoomed in, the picture fills the window)
+        let shown = if wide.get() { size } else { Size::new(picture.width * scale, picture.height * scale) };
+        Pose { middle: Offset::new(size.width / 2.0, size.height / 2.0 + y), scale, shown }
+    };
+    let pose_now = {
+        let (way, from) = (way.clone(), from.clone());
+        Rc::new(move |size: Size| match from.get() {
+            Some((cell, shape)) if way.value() < 1.0 => {
+                let picture = flight::fitted(shape, size);
+                Some(flight::pose(cell, picture, end(size, picture), way.value()))
+            }
+            _ => None,
+        })
+    };
+    let (cut, moved, faded, no_cell) = (pose_now.clone(), pose_now, way.clone(), from.clone());
+    let on_way = flying.get();
     Box(
         modifier = window,
         content = move || {
             let (by_id, items, on_play) = (by_id.clone(), library.items.clone(), on_play.clone());
-            let scale = 1.0 - 0.25 * progress;
+            let (cut, moved, faded, no_cell) = (cut.clone(), moved.clone(), faded.clone(), no_cell.clone());
             let zoomed_report = zoomed.clone();
             let current_page = pager.current_page();
             HorizontalPager(
                 pager.clone(),
-                modifier = Modifier.fill_max_size().graphics_layer(translation_y = y, scale_x = scale, scale_y = scale),
+                modifier = Modifier
+                    .fill_max_size()
+                    .draw_with_content(move |s: &mut ContentDrawScope<'_>| match cut(s.size()) {
+                        Some(p) => {
+                            let (w, h) = (p.shown.width / 2.0, p.shown.height / 2.0);
+                            s.clip_rect(p.middle.x - w, p.middle.y - h, p.middle.x + w, p.middle.y + h, block = |s| s.draw_content());
+                        }
+                        None => s.draw_content(),
+                    })
+                    .graphics_layer_block(move |l: &mut GraphicsLayerScope| {
+                        let size = l.size();
+                        let p = moved(size);
+                        let (middle, scale) = p.map_or((Offset::new(size.width / 2.0, size.height / 2.0 + y), scale), |p| (p.middle, p.scale));
+                        l.translation_x = middle.x - size.width / 2.0;
+                        l.translation_y = middle.y - size.height / 2.0;
+                        l.scale_x = scale;
+                        l.scale_y = scale;
+                        l.alpha = if no_cell.get().is_none() { faded.value() } else { 1.0 };
+                    }),
                 page_spacing = 8.dp(),
                 key = Some(Rc::new({
                     let shown = shown.clone();
@@ -147,18 +267,19 @@ pub fn Viewer(
                     };
                     match items[x].kind {
                         // (keyed by its change time: a photo overwritten by the editor loads again)
-                        MediaKind::Image => key(&(items[x].id, items[x].modified_ms), || PhotoPage(items[x].clone(), toggle, on_zoom)),
-                        MediaKind::Video => VideoPage(items[x].clone(), toggle, on_play.clone()),
+                        MediaKind::Image => key(&(items[x].id, items[x].modified_ms), || PhotoPage(items[x].clone(), leaving.clone(), toggle, on_zoom)),
+                        MediaKind::Video => VideoPage(items[x].clone(), flying.clone(), toggle, on_play.clone()),
                     }
                 },
             );
             // (the bars stay out of a drag down)
-            if bars.get() && !pulled {
-                let (close, current) = (on_close.clone(), current.clone());
+            if bars.get() && !pulled && !on_way {
+                let (close, current) = (request_close.clone(), current.clone());
                 TopBar(current, close);
             }
             if bars.get()
                 && !pulled
+                && !on_way
                 && let Some(item) = current.clone()
             {
                 let info = info.clone();
@@ -224,12 +345,33 @@ fn TopBar(item: Option<MediaItem>, on_back: Rc<dyn Fn()>) {
     );
 }
 
+/// An item's thumbnail where the item will be.
 #[kompozable]
-fn PhotoPage(item: MediaItem, on_tap: Rc<dyn Fn()>, on_zoom: Rc<dyn Fn(bool)>) {
+fn Preview(item: MediaItem) {
+    let (small, sharper) = (remember_thumbnail(item.clone(), 256), remember_thumbnail(item, 512));
+    for thumb in [small, sharper] {
+        let picture = match thumb {
+            ThumbState::Ready(path) => ImageData::from(path.to_string_lossy().to_string()),
+            ThumbState::Bytes(b) => ImageData::Bytes(b),
+            ThumbState::Pending | ThumbState::Failed => continue,
+        };
+        AsyncImage(picture, None, modifier = Modifier.fill_max_size(), content_scale = ContentScale::Fit);
+    }
+}
+
+#[kompozable]
+fn PhotoPage(item: MediaItem, leaving: MutableState<bool>, on_tap: Rc<dyn Fn()>, on_zoom: Rc<dyn Fn(bool)>) {
     let zoom = remember_zoomable_state(zoom_spec = ZoomSpec(max_zoom_factor = 8.0));
     // zoomed in or not (a drag down closes the viewer only when not)
     let zoomed_in = zoom.zoom_fraction().is_some_and(|f| f > 0.01);
     SideEffect(move || on_zoom(zoomed_in));
+    // (closing zoomed in: back to the whole picture on the way)
+    let (leaves, whole) = (leaving.get(), zoom.clone());
+    LaunchedEffect(leaves, async move {
+        if leaves && zoomed_in {
+            whole.reset_zoom(animation_spec = Arc::new(tween(flight::MILLIS))).await;
+        }
+    });
     let failed = remember(|| mutable_state_of(false));
     let located = zoom.clone();
     let failed_set = failed.clone();
@@ -248,6 +390,14 @@ fn PhotoPage(item: MediaItem, on_tap: Rc<dyn Fn()>, on_zoom: Rc<dyn Fn(bool)>) {
         Some(b) => Some(ImageData::Bytes(b)),
         None => (!sealed).then(|| ImageData::from(item.path.clone())),
     };
+    // a photo (a big one above all) takes a moment to decode: its thumbnail meanwhile (the grid's is there at once, a
+    // sharper one soon)
+    let loaded = remember(|| mutable_state_of(false));
+    if !loaded.get() && !failed.get() {
+        Preview(item.clone());
+    }
+    let opened = remember(std::time::Instant::now);
+    let shown = loaded.clone();
     if let Some(model) = model {
         AsyncImage(
             model,
@@ -257,6 +407,10 @@ fn PhotoPage(item: MediaItem, on_tap: Rc<dyn Fn()>, on_zoom: Rc<dyn Fn(bool)>) {
                 .zoomable(zoom.clone(), on_click = Some(Rc::new(move |_| on_tap()) as Rc<dyn Fn(Offset)>)),
             content_scale = ContentScale::Inside,
             on_success = Some(Rc::new(move |s: &AsyncImagePainterState| {
+                if !shown.get() {
+                    shown.set(true);
+                    crate::perf::took("opening a photo", opened);
+                }
                 if let Some(p) = s.painter() {
                     located.set_content_location(
                         ZoomableContentLocation.scaled_inside_and_center_aligned(Some(p.intrinsic_size())),
@@ -276,8 +430,7 @@ fn PhotoPage(item: MediaItem, on_tap: Rc<dyn Fn()>, on_zoom: Rc<dyn Fn(bool)>) {
 }
 
 #[kompozable]
-fn VideoPage(item: MediaItem, on_tap: Rc<dyn Fn()>, on_play: Rc<dyn Fn(MediaItem)>) {
-    let thumb = remember_thumbnail(item.clone(), 512);
+fn VideoPage(item: MediaItem, flying: MutableState<bool>, on_tap: Rc<dyn Fn()>, on_play: Rc<dyn Fn(MediaItem)>) {
     let play = item.clone();
     // its labels (Dolby Vision, HDR10, 4K60…), read from the file in the background
     let format = remember_keyed(item.id, || mutable_state_of(None::<gallery_index::video_format::VideoFormat>));
@@ -293,18 +446,9 @@ fn VideoPage(item: MediaItem, on_tap: Rc<dyn Fn()>, on_play: Rc<dyn Fn(MediaItem
         modifier = Modifier.fill_max_size().clickable(on_click = move || on_tap()),
         content_alignment = Alignment::Center,
         content = move || {
-            let picture = match thumb.clone() {
-                ThumbState::Ready(path) => Some(ImageData::from(path.to_string_lossy().to_string())),
-                ThumbState::Bytes(b) => Some(ImageData::Bytes(b)),
-                ThumbState::Pending | ThumbState::Failed => None,
-            };
-            if let Some(picture) = picture {
-                AsyncImage(
-                    picture,
-                    None,
-                    modifier = Modifier.fill_max_size(),
-                    content_scale = ContentScale::Fit,
-                );
+            Preview(item.clone());
+            if flying.get() {
+                return; // (only the picture moves)
             }
             if let Some(f) = format.get() {
                 VideoLabels(f);

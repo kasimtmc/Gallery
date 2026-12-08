@@ -1,6 +1,7 @@
 pub mod actions;
 pub mod albums;
 pub mod filter;
+pub mod flight;
 pub mod grid;
 pub mod hidden;
 pub mod info_sheet;

@@ -6,6 +6,7 @@ use crate::ui::labels::header_text;
 use gallery_index::{GridEntry, MediaItem, MediaKind, Selection, next_columns};
 use kompoz::coil::ImageData;
 use kompoz::prelude::*;
+use kompoz::ui::draw::ContentDrawScope;
 use kompoz::ui::input::{PointerInputChange, PointerInputScope};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -88,6 +89,43 @@ pub fn MediaGrid(
             }
         }
     };
+    // Where its cells are, for the viewer (a picture grows out of its cell and goes back into it).
+    let spot = remember(|| Rc::new(std::cell::Cell::new(Rect::Zero)));
+    let floating = LocalDensity.current().to_px(bottom);
+    let (g, e, it, at) = (grid.clone(), entries.clone(), items.clone(), spot.clone());
+    DisposableEffect((Rc::as_ptr(&entries) as usize, before, floating.to_bits()), move || {
+        let index_of = {
+            let (e, it) = (e.clone(), it.clone());
+            move |id: i64| e.iter().position(|e| matches!(e, GridEntry::Item(x) if it[*x].id == id)).map(|i| i as i32 + before)
+        };
+        // (from what is laid out: no look through all of the entries)
+        let place = {
+            let (g, at) = (g.clone(), at.clone());
+            move |id: i64| {
+                let cell = g.layout_info().visible_items_info().into_iter().find(|info| {
+                    usize::try_from(info.index() - before).ok().and_then(|i| e.get(i)).is_some_and(|e| matches!(e, GridEntry::Item(x) if it[*x].id == id))
+                })?;
+                let (o, z, grid) = (cell.offset(), cell.size(), at.get());
+                let (left, top) = (grid.left + o.x as f32, grid.top + o.y as f32);
+                let cell = Rect::new(left, top, left + z.width as f32, top + z.height as f32);
+                (cell.bottom > grid.top && cell.top < grid.bottom).then_some(cell)
+            }
+        };
+        let seen = place.clone();
+        let number = crate::ui::flight::add(crate::ui::flight::Cells {
+            place: Box::new(place),
+            reveal: Box::new(move |id| {
+                let grid = at.get();
+                if seen(id).is_some_and(|c| c.top >= grid.top && c.bottom <= grid.bottom - floating) {
+                    return;
+                }
+                if let Some(i) = index_of(id) {
+                    g.request_scroll_to_item(i, scroll_offset = -(grid.height() / 3.0) as i32);
+                }
+            }),
+        });
+        on_dispose(move || crate::ui::flight::remove(number))
+    });
     // A pinch's zoom gathered until it is enough for one step (×1.25 or ×0.8).
     let gathered = remember(|| mutable_state_of(1.0f32));
     let (g, cols) = (gathered.clone(), columns.clone());
@@ -137,6 +175,7 @@ pub fn MediaGrid(
         user_scroll_enabled = !dragging.get(),
         modifier = Modifier
             .fill_max_size()
+            .on_globally_positioned(move |c: &LayoutCoordinates| spot.set(c.bounds_in_root()))
             .transformable_with_can_pan(pinch, |_| false)
             .pointer_input((Rc::as_ptr(&entries) as usize, before), drag_select),
         horizontal_arrangement = Arrangement::spaced_by(2.dp()),
@@ -233,6 +272,7 @@ pub fn MediaGrid(
 fn GridCell(item: MediaItem, size: u32, selecting: bool, selected: bool, on_click: Rc<dyn Fn()>) {
     let thumb = remember_thumbnail(item.clone(), size);
     let video = item.kind == MediaKind::Video;
+    let id = item.id;
     let favorite = item.favorite;
     let duration = item.duration_ms;
     let days_left = (item.trashed && item.expires_ms > 0)
@@ -241,6 +281,12 @@ fn GridCell(item: MediaItem, size: u32, selecting: bool, selected: bool, on_clic
         modifier = Modifier
             .aspect_ratio(1.0)
             .background(MaterialTheme::color_scheme().surface_container_high)
+            // (its picture is in the viewer: an empty place)
+            .draw_with_content(move |s: &mut ContentDrawScope<'_>| {
+                if crate::ui::flight::away() != Some(id) {
+                    s.draw_content();
+                }
+            })
             .clickable(on_click = move || on_click()),
         content = move || {
             match thumb.clone() {

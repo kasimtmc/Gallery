@@ -124,7 +124,8 @@ EditStack ──render()──▶ RgbaImage ──KompozR draws over it──▶
   the system can't read), cached on disk up to 500 MB, least recently used out first.
 - **Selection:** a long press starts it, a drag after it selects the run under the finger. The bar shares,
   favourites, trashes, restores, sends with AirLink and makes a collage (2–9 photos).
-- **Viewer:** one page per item; pinch and double-tap zoom; a drag down closes it (past a fifth of the height). If the
+- **Viewer:** one page per item; pinch and double-tap zoom; a drag down closes it (past a fifth of the height). A picture grows out of
+  its cell in the grid and goes back into it on closing (`ui/flight.rs`); its thumbnail shows until the photo is decoded. If the
   library changes under it, it stays on the same item, or the next one, and closes when none is left.
 - **Albums:** favourites, videos and the trash on top, then folders (the camera's first), then pinned albums.
 - **Places:** each item's GPS (EXIF, a video's container) is named on the device from GeoNames' `cities5000`
