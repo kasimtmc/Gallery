@@ -205,11 +205,19 @@ pub fn MediaGrid(
                                 .padding_sides(start = 16.dp(), top = 20.dp(), end = 16.dp(), bottom = 10.dp()),
                             vertical_alignment = Alignment::CenterVertically,
                             content = move || {
-                                Text(title.clone(), style = MaterialTheme::typography().title_large, max_lines = 1);
+                                // (the place gives way first: cut with an ellipsis where the row is too narrow)
+                                Text(title.clone(), style = MaterialTheme::typography().title_medium, max_lines = 1, overflow = TextOverflow::Ellipsis);
                                 if let Some(place) = place.clone() {
                                     let muted = MaterialTheme::color_scheme().on_surface_variant;
-                                    Box(modifier = Modifier.padding_hv(10.dp(), 0.dp()).width(1.dp()).height(18.dp()).background(muted.copy(alpha = 0.5)));
-                                    Text(place, style = MaterialTheme::typography().title_large, color = muted, max_lines = 1);
+                                    Box(modifier = Modifier.padding_hv(8.dp(), 0.dp()).width(1.dp()).height(14.dp()).background(muted.copy(alpha = 0.5)));
+                                    Text(
+                                        place,
+                                        style = MaterialTheme::typography().title_medium,
+                                        color = muted,
+                                        max_lines = 1,
+                                        overflow = TextOverflow::Ellipsis,
+                                        modifier = Modifier.weight(1.0, false),
+                                    );
                                 }
                             },
                         );

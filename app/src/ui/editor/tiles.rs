@@ -25,7 +25,8 @@ pub mod tint {
     pub const GREY: Color = Color::from_argb(0xFFB0B5B1);
 }
 
-/// A tool: its icon (in `color`) over its name; `selected` a ring of the accent, `enabled` false dimmed.
+/// A tool, shaped as a filter's sample: its icon (in `color`) in a 64 dp box, its name under it; `selected` a ring of
+/// the accent, `enabled` false dimmed, `marked` (in use) a dot in the box's corner.
 #[kompozable]
 pub fn ToolTile(
     icon: ImageVector,
@@ -36,41 +37,40 @@ pub fn ToolTile(
     #[default(true)] enabled: bool,
     #[default(false)] marked: bool,
 ) {
-    let shape = RoundedCornerShape(16.dp());
-    let mut m = Modifier
-        .width(96.dp())
-        .height(84.dp())
-        .clip(shape.clone())
-        .background(if selected { TILE_ON } else { TILE });
+    let shape = RoundedCornerShape(12.dp());
+    let mut b = Modifier.size(64.dp()).clip(shape.clone()).background(if selected { TILE_ON } else { TILE });
     if selected {
-        m = m.border(2.dp(), ACCENT, std::sync::Arc::new(shape.clone()));
+        b = b.border(2.dp(), ACCENT, std::sync::Arc::new(shape.clone()));
     }
-    m = m.clickable(enabled = enabled, on_click = move || on_click());
     let alpha = if enabled { 1.0 } else { 0.4 };
-    Box(
-        modifier = m,
+    Column(
+        modifier = Modifier.width(72.dp()).clickable(enabled = enabled, on_click = move || on_click()),
+        horizontal_alignment = Alignment::CenterHorizontally,
         content = move || {
-            Column(
-                modifier = Modifier.fill_max_size().padding_hv(6.dp(), 10.dp()),
-                horizontal_alignment = Alignment::CenterHorizontally,
-                vertical_arrangement = Arrangement::SpaceBetween,
+            let icon = icon.clone();
+            Box(
+                modifier = b.clone(),
+                content_alignment = Alignment::Center,
                 content = move || {
                     VectorIcon(icon.clone(), None, tint = color.copy(alpha = alpha), modifier = Modifier.size(26.dp()));
-                    Text(
-                        label.clone(),
-                        color = Color::White.copy(alpha = alpha),
-                        style = MaterialTheme::typography().label_medium,
-                        max_lines = 2,
-                        text_align = TextAlign::Center,
-                    );
+                    // (a tool in use: a dot in its corner)
+                    if marked {
+                        Box(
+                            modifier = Modifier.align(Alignment::TopEnd).padding(6.dp()).size(6.dp()).clip(CircleShape).background(ACCENT),
+                        );
+                    }
                 },
             );
-            // (a tool in use: a dot in its corner)
-            if marked {
-                Box(
-                    modifier = Modifier.align(Alignment::TopEnd).padding(8.dp()).size(6.dp()).clip(CircleShape).background(ACCENT),
-                );
-            }
+            Text(
+                label.clone(),
+                color = Color::White.copy(alpha = alpha),
+                style = MaterialTheme::typography().label_small,
+                // (always two lines high: a one-line name doesn't make the row shorter, so nothing above moves)
+                min_lines = 2,
+                max_lines = 2,
+                text_align = TextAlign::Center,
+                modifier = Modifier.padding_sides(top = 4.dp()),
+            );
         },
     );
 }
@@ -120,7 +120,7 @@ pub fn SectionStrip(names: Vec<String>, chosen: usize, on_choose: Rc<dyn Fn(usiz
 pub fn TileRow(content: Rc<dyn Fn(&mut LazyListScope)>) {
     LazyRow(
         modifier = Modifier.fill_max_width(),
-        horizontal_arrangement = Arrangement::spaced_by_aligned(10.dp(), Alignment::CenterHorizontally),
+        horizontal_arrangement = Arrangement::spaced_by_aligned(8.dp(), Alignment::CenterHorizontally),
         content_padding = PaddingValues::new(16.dp(), 0.dp(), 16.dp(), 0.dp()),
         content = move |this: &mut LazyListScope| content(this),
     );
