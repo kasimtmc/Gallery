@@ -168,7 +168,9 @@ Options: `hwdec=mediacodec,mediacodec-copy`, `ao=audiotrack,opensles`, `keep-ope
 `input-default-bindings=no`. When the surface goes away mpv gets `vo=null` and drops `wid`, so nothing leaks when the
 user leaves.
 
-Controls hide after 3 s of playing. Gestures: a tap shows or hides them, double tap seeks 10 s, a horizontal drag
+The player, the editors and the collage are always dark, in the system's dark colours when system colours are on
+(`settings::dark_scheme`); the progress bar is the app's own slider in the theme's primary colour, and the speed
+button opens a menu of every speed. Controls hide after 3 s of playing. Gestures: a tap shows or hides them, double tap seeks 10 s, a horizontal drag
 seeks (the full width is 90 s, or the whole video if shorter), a vertical drag changes brightness on the left and
 volume on the right, two fingers zoom 1–4×. Audio and subtitle tracks, external subtitle files, speed (0.25–4×),
 loop, rotation follows how the phone is held, full screen by its button, picture-in-picture by its button or when

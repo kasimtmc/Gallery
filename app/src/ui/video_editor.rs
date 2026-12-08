@@ -295,7 +295,7 @@ pub fn VideoEditor(item: MediaItem, on_close: Rc<dyn Fn()>) {
     };
     let busy = saving.get() == Saving::Busy;
     MaterialTheme(
-        color_scheme = dark_color_scheme(),
+        color_scheme = crate::settings::dark_scheme(),
         content = move || {
             Column(
                 modifier = Modifier.fill_max_size().background(Color::Black),

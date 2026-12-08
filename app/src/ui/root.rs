@@ -187,7 +187,7 @@ pub fn Root() {
             let close = close.clone();
             // (the editor and the player are always dark, whatever the system's theme)
             // (keyed by the video: another one gets a player of its own, its zoom, loop and volume fresh)
-            key(&source, || MaterialTheme(color_scheme = dark_color_scheme(), content = || PlayerScreen(source.clone(), title.clone(), Rc::new({
+            key(&source, || MaterialTheme(color_scheme = crate::settings::dark_scheme(), content = || PlayerScreen(source.clone(), title.clone(), Rc::new({
                 let close = close.clone();
                 move || close.set(None)
             }))));
@@ -207,7 +207,7 @@ pub fn Root() {
             if item.kind == gallery_index::MediaKind::Video {
                 crate::ui::video_editor::VideoEditor(item.clone(), on_close);
             } else {
-                MaterialTheme(color_scheme = dark_color_scheme(), content = || Editor(item.clone(), items.clone(), on_close.clone()));
+                MaterialTheme(color_scheme = crate::settings::dark_scheme(), content = || Editor(item.clone(), items.clone(), on_close.clone()));
             }
         }));
     }
@@ -216,7 +216,7 @@ pub fn Root() {
         Over(Rc::new(move || {
             let (chosen, lib) = (chosen.clone(), lib.clone());
             MaterialTheme(
-                color_scheme = dark_color_scheme(),
+                color_scheme = crate::settings::dark_scheme(),
                 content = move || crate::ui::collage::CollageScreen(chosen.clone(), lib.clone(), Rc::new(crate::ui::collage::close)),
             );
         }));

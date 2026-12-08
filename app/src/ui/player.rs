@@ -15,7 +15,7 @@ use crate::ui::labels::duration_text;
 use crate::ui::track_sheet::TrackSheet;
 use kompoz::prelude::*;
 use kompoz::ui::input::{PointerInputChange, PointerInputScope};
-use plyg_mpv::player::{level_from_drag, next_speed, seek_from_drag};
+use plyg_mpv::player::{SPEEDS, level_from_drag, seek_from_drag};
 use std::rc::Rc;
 
 /// What a drag on the picture does, decided by its first move.
@@ -405,9 +405,9 @@ fn Controls(
                 modifier = Modifier.fill_max_width().window_insets_padding(WindowInsets::navigation_bars()).padding_hv(16.dp(), 8.dp()),
                 content = || {
                     let (s1, s2, p) = (scrub.clone(), scrub.clone(), player.clone());
-                    Slider(
+                    crate::ui::slider::ValueSlider(
                         position,
-                        on_value_change = move |v| s1.set(Some(v)),
+                        on_value_change = move |v: f32| s1.set(Some(v)),
                         value_range = 0.0..=duration,
                         on_value_change_finished = Some(Rc::new(move || {
                             if let Some(v) = s2.get() {
@@ -415,6 +415,7 @@ fn Controls(
                             }
                             s2.set(None);
                         })),
+                        color = MaterialTheme::color_scheme().primary,
                     );
                     Row(
                         modifier = Modifier.fill_max_width(),
@@ -428,10 +429,34 @@ fn Controls(
                             );
                             let (a, b) = (player.clone(), player.clone());
                             let speed = state.speed as f32;
-                            TextButton(
-                                on_click = move || a.set_speed(next_speed(speed)),
-                                content = move || Text(format!("{speed}×"), color = Color::White),
-                            );
+                            // the speeds in a menu (up and down)
+                            let menu = remember(|| mutable_state_of(false));
+                            let m = menu.clone();
+                            Box(content = move || {
+                                let (open, close) = (m.clone(), m.clone());
+                                TextButton(
+                                    on_click = move || open.set(true),
+                                    content = move || Text(format!("{speed}×"), color = Color::White),
+                                );
+                                let (dismiss, a) = (m.clone(), a.clone());
+                                DropdownMenu(
+                                    expanded = m.get(),
+                                    on_dismiss_request = move || dismiss.set(false),
+                                    content = move || {
+                                        for s in SPEEDS {
+                                            let (a, close) = (a.clone(), close.clone());
+                                            let on = (s - speed).abs() < 1e-3;
+                                            DropdownMenuItem(
+                                                text = move || Text(format!("{s}×"), font_weight = if on { Some(FontWeight::Bold) } else { None }),
+                                                on_click = move || {
+                                                    a.set_speed(s);
+                                                    close.set(false);
+                                                },
+                                            );
+                                        }
+                                    },
+                                );
+                            });
                             let l = looping.clone();
                             IconButton(
                                 on_click = move || {

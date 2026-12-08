@@ -29,6 +29,8 @@ pub fn ValueSlider(
     #[default(None)] on_value_change_finished: Option<Rc<dyn Fn()>>,
     // the value written on the thumb (none: a round thumb, the value shown elsewhere)
     #[default(None)] label: Option<Label>,
+    // its colour (the editor's accent by default; the player's is its theme's)
+    #[default(ACCENT)] color: Color,
 ) {
     let range = value_range.clone();
     let state = remember_keyed((steps, value_range), move || SliderState::new(value, steps, range));
@@ -37,12 +39,12 @@ pub fn ValueSlider(
         Some(l) => {
             let text = l(st.value());
             Box(
-                modifier = Modifier.width(52.dp()).height(36.dp()).clip(RoundedCornerShape(18.dp())).background(ACCENT),
+                modifier = Modifier.width(52.dp()).height(36.dp()).clip(RoundedCornerShape(18.dp())).background(color),
                 content_alignment = Alignment::Center,
                 content = move || Text(text.clone(), color = INK, style = MaterialTheme::typography().label_large),
             );
         }
-        None => Box(modifier = Modifier.size(28.dp()).clip(CircleShape).background(ACCENT)),
+        None => Box(modifier = Modifier.size(28.dp()).clip(CircleShape).background(color)),
     });
     let track: Rc<dyn Fn(SliderState)> = Rc::new(move |st: SliderState| {
         let fraction = st.coerced_value_as_fraction();
@@ -52,7 +54,7 @@ pub fn ValueSlider(
             let (cy, x) = (h / 2.0, fraction * w);
             let thick = 6.0 * s.density().density.max(1.0);
             named_args!(s.draw_round_rect(
-                ACCENT,
+                color,
                 top_left = Offset::new(0.0, cy - thick / 2.0),
                 size = Size::new(x.max(thick), thick),
                 corner_radius = CornerRadius::new(thick / 2.0, thick / 2.0),
