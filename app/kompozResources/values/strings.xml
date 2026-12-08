@@ -463,4 +463,6 @@
         <item quantity="other">Delete %1$d files for good?</item>
     </plurals>
     <string name="hidden_settings">Hidden album settings</string>
+    <string name="tab_all">All</string>
+    <string name="tab_moving">Animated pictures</string>
 </resources>

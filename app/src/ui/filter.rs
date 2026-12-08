@@ -1,10 +1,14 @@
-//! Which items a grid shows: all, an album's, the favorites, the videos, the trash, a memory's days.
+//! Which items a grid shows: all, the photos, the moving pictures, an album's, the favorites, the videos, the trash, a memory's days.
 
 use gallery_index::{MediaItem, MediaKind};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Filter {
     All,
+    /// The photos that stand still.
+    Photos,
+    /// GIFs and animated WebPs.
+    Moving,
     Album(i64),
     Favorites,
     Videos,
@@ -19,6 +23,8 @@ impl Filter {
             Filter::Trash => item.trashed,
             _ if item.trashed => false,
             Filter::All => true,
+            Filter::Photos => item.kind == MediaKind::Image && !crate::moving::is_moving(item),
+            Filter::Moving => crate::moving::is_moving(item),
             Filter::Album(bucket) => item.bucket_id == bucket,
             Filter::Favorites => item.favorite,
             Filter::Videos => item.kind == MediaKind::Video,

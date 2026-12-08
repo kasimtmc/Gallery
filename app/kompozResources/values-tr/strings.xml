@@ -462,4 +462,6 @@
         <item quantity="other">%1$d dosya kalıcı silinsin mi?</item>
     </plurals>
     <string name="hidden_settings">Gizli albüm ayarları</string>
+    <string name="tab_all">Hepsi</string>
+    <string name="tab_moving">Hareketli resimler</string>
 </resources>

@@ -8,6 +8,7 @@ pub mod gfonts;
 pub mod collage;
 pub mod layers;
 pub mod markup;
+pub mod moving;
 pub mod perf;
 pub mod pins;
 pub mod places;

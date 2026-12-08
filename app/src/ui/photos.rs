@@ -67,6 +67,15 @@ pub fn FilteredGrid(
         crate::platform::set_shown(&shown);
     });
     BackHandler(enabled = selection.get().is_active(), on_back = || selection.set(Selection::default()));
+    // (told when the grid is empty too: its last items may just have been deleted)
+    if let Some(flag) = selecting.clone() {
+        let on = selection.get().is_active() && !order.is_empty();
+        SideEffect(move || {
+            if flag.get() != on {
+                flag.set(on);
+            }
+        });
+    }
     if order.is_empty() {
         Box(
             modifier = Modifier.fill_max_size(),
@@ -79,14 +88,6 @@ pub fn FilteredGrid(
         let at = order.iter().position(|&i| i == x).unwrap_or(0);
         on_open(order.clone(), at)
     });
-    if let Some(flag) = selecting.clone() {
-        let on = selection.get().is_active();
-        SideEffect(move || {
-            if flag.get() != on {
-                flag.set(on);
-            }
-        });
-    }
     let selected: Vec<MediaItem> = {
         let s = selection.get();
         if s.is_active() { items.iter().filter(|i| s.contains(i.id)).cloned().collect() } else { Vec::new() }

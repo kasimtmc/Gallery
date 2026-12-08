@@ -52,6 +52,7 @@ pub fn Root() {
             let permission = b.permission();
             let t = std::time::Instant::now();
             let items = b.query_media(true);
+            crate::moving::look(&items);
             crate::perf::took(&format!("reading the library ({} items)", items.len()), t);
             // kept for the next start (none kept without permission)
             let kept = b.cache_dir().join("library.tsv");

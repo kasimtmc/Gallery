@@ -1,4 +1,4 @@
-//! The screens and how they lead to one another: the two tabs (photos, albums) with the bottom bar; an album's
+//! The screens and how they lead to one another: the tabs (all, photos, videos, moving pictures, albums) with the bottom bar; an album's
 //! grid (or the favorites', the videos', the trash's) over them; back goes back.
 
 use crate::Res;
@@ -7,6 +7,7 @@ use crate::ui::albums::AlbumsScreen;
 use crate::ui::filter::Filter;
 use crate::ui::photos::{FilteredGrid, OnOpen};
 use kompoz::prelude::*;
+use kompoz::ui::draw::{BlurType, BlurredEdgeTreatment};
 use std::rc::Rc;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -122,11 +123,14 @@ pub fn Shell(library: Library, on_open: OnOpen) {
                 st.push(Screen::Search);
                 search_stack.set(st);
             });
-            // the photos' title and counts, at the top of the grid (scrolling with it)
-            let (photos, videos) = library.items.iter().filter(|i| !i.trashed).fold((0, 0), |(p, v), i| {
-                if i.kind == gallery_index::MediaKind::Video { (p, v + 1) } else { (p + 1, v) }
+            // the tab's title and counts, at the top of its grid (scrolling with it)
+            let now = TABS[(tab.get().max(0) as usize).min(TABS.len() - 1)];
+            let header: Option<Rc<dyn Fn()>> = now.filter().map(|filter| {
+                let counts = library.items.iter().filter(|i| filter.keeps(i)).fold((0, 0), |(p, v), i| {
+                    if i.kind == gallery_index::MediaKind::Video { (p, v + 1) } else { (p + 1, v) }
+                });
+                Rc::new(move || GridHeader(now, counts)) as Rc<dyn Fn()>
             });
-            let header: Rc<dyn Fn()> = Rc::new(move || PhotosHeader(photos, videos));
             let settings_stack = stack.clone();
             let open_settings: Rc<dyn Fn()> = Rc::new(move || {
                 let mut st = settings_stack.get();
@@ -138,16 +142,17 @@ pub fn Shell(library: Library, on_open: OnOpen) {
             Box(
                 modifier = Modifier.fill_max_size().background(MaterialTheme::color_scheme().background),
                 content = move || {
-                    if tab.get() == 0 {
-                        FilteredGrid(
+                    if let Some(filter) = now.filter() {
+                        // (each tab's grid its own: its place, its selection)
+                        key(&format!("{now:?}"), || FilteredGrid(
                             library.clone(),
-                            Filter::All,
+                            filter,
                             photo_columns.clone(),
                             on_open.clone(),
-                            header = Some(header.clone()),
+                            header = header.clone(),
                             bottom = 96.dp(),
                             selecting = Some(selecting.clone()),
-                        );
+                        ));
                         // search, over the grid's top
                         let (search, settings) = (open_search.clone(), open_settings.clone());
                         Row(
@@ -168,7 +173,7 @@ pub fn Shell(library: Library, on_open: OnOpen) {
                         AlbumsScreen(library.clone(), open_album.clone());
                     }
                     // the tabs: a pill floating over the bottom (a selection's bar in its place)
-                    if tab.get() == 0 && selecting.get() {
+                    if now != Tab::Albums && selecting.get() {
                         return;
                     }
                     let t = tab_bar.clone();
@@ -182,15 +187,67 @@ pub fn Shell(library: Library, on_open: OnOpen) {
     }
 }
 
-/// The photos' title and how many there are.
+/// The home screen's tabs, in the bar's order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Tab {
+    All,
+    Photos,
+    Videos,
+    Moving,
+    Albums,
+}
+
+const TABS: [Tab; 5] = [Tab::All, Tab::Photos, Tab::Videos, Tab::Moving, Tab::Albums];
+
+impl Tab {
+    /// What its grid shows (the albums have none).
+    fn filter(self) -> Option<Filter> {
+        match self {
+            Tab::All => Some(Filter::All),
+            Tab::Photos => Some(Filter::Photos),
+            Tab::Videos => Some(Filter::Videos),
+            Tab::Moving => Some(Filter::Moving),
+            Tab::Albums => None,
+        }
+    }
+
+    fn icon(self) -> ImageVector {
+        match self {
+            Tab::All => Icons::Filled::GridView(),
+            Tab::Photos => Icons::Filled::Image(),
+            Tab::Videos => Icons::Filled::Videocam(),
+            Tab::Moving => Icons::Filled::GifBox(),
+            Tab::Albums => Icons::Filled::PhotoAlbum(),
+        }
+    }
+}
+
 #[kompozable]
-fn PhotosHeader(photos: usize, videos: usize) {
+fn tab_name(tab: Tab) -> String {
+    string_resource(match tab {
+        Tab::All => Res::string::tab_all(),
+        Tab::Photos => Res::string::tab_photos(),
+        Tab::Videos => Res::string::videos(),
+        Tab::Moving => Res::string::tab_moving(),
+        Tab::Albums => Res::string::tab_albums(),
+    })
+}
+
+/// A tab's title and how many (photos, videos) it has.
+#[kompozable]
+fn GridHeader(tab: Tab, counts: (usize, usize)) {
     Column(
         modifier = Modifier.fill_max_width().window_insets_padding(WindowInsets::status_bars()).padding_sides(start = 24.dp(), top = 64.dp(), end = 24.dp(), bottom = 8.dp()),
         content = move || {
-            Text(string_resource(Res::string::tab_photos()), style = MaterialTheme::typography().display_small);
+            Text(tab_name(tab), style = MaterialTheme::typography().display_small);
+            let (photos, videos) = counts;
+            let n = (photos + videos) as i32;
             Text(
-                string_resource_formatted(Res::string::photos_counts(), &[&photos, &videos]),
+                if tab == Tab::All {
+                    string_resource_formatted(Res::string::photos_counts(), &[&photos, &videos])
+                } else {
+                    plural_string_resource_formatted(Res::plurals::item_count(), n, &[&n])
+                },
                 style = MaterialTheme::typography().body_large,
                 color = MaterialTheme::color_scheme().on_surface_variant,
                 text_align = TextAlign::Center,
@@ -200,30 +257,29 @@ fn PhotosHeader(photos: usize, videos: usize) {
     );
 }
 
-/// The two tabs (photos, albums) as icons in a pill.
+/// The tabs as icons in a pill of frosted glass: what is behind it is blurred, its icons are sharp.
 #[kompozable]
 fn TabPill(tab: MutableState<i32>) {
     let colors = MaterialTheme::color_scheme();
+    let shape = RoundedCornerShape(50.dp());
     Row(
         modifier = Modifier
-            .clip(RoundedCornerShape(50.dp()))
-            .background(colors.surface_container_highest.copy(alpha = 0.94))
-            .padding_hv(28.dp(), 6.dp()),
-        horizontal_arrangement = Arrangement::spaced_by(56.dp()),
+            .blur(24.dp(), edge_treatment = BlurredEdgeTreatment(shape.clone()), blur_type = BlurType::Morph)
+            .clip(shape)
+            .background(colors.surface_container_highest.copy(alpha = 0.55))
+            .padding_hv(16.dp(), 6.dp()),
+        horizontal_arrangement = Arrangement::spaced_by(8.dp()),
         vertical_alignment = Alignment::CenterVertically,
         content = move || {
-            for (i, icon, label) in [
-                (0, Icons::Filled::PhotoLibrary(), Res::string::tab_photos()),
-                (1, Icons::Filled::PhotoAlbum(), Res::string::tab_albums()),
-            ] {
+            for (i, each) in TABS.into_iter().enumerate() {
                 let t = tab.clone();
-                let on = tab.get() == i;
+                let on = tab.get() == i as i32;
                 IconButton(
-                    on_click = move || t.set(i),
+                    on_click = move || t.set(i as i32),
                     content = move || {
                         VectorIcon(
-                            icon.clone(),
-                            Some(string_resource(label.clone())),
+                            each.icon(),
+                            Some(tab_name(each)),
                             tint = if on { colors.on_surface } else { colors.on_surface.copy(alpha = 0.45) },
                             modifier = Modifier.size(28.dp()),
                         )
