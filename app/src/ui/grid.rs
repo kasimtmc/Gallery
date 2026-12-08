@@ -8,6 +8,7 @@ use kompoz::coil::ImageData;
 use kompoz::prelude::*;
 use kompoz::ui::draw::ContentDrawScope;
 use kompoz::ui::input::{PointerInputChange, PointerInputScope};
+use kompoz::ui::platform::HapticFeedbackType;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -57,7 +58,10 @@ pub fn MediaGrid(
         Rc::new(entries.iter().filter_map(|e| if let GridEntry::Item(x) = e { Some(items[*x].id) } else { None }).collect())
     });
     let before = header.is_some() as i32;
+    // Felt as it selects: a press at its start, a tick for each change after it.
+    let haptics = LocalHapticFeedback.current();
     let drag_select = {
+        let haptics = haptics.clone();
         let (grid, entries, items, order, selection) = (grid.clone(), entries.clone(), items.clone(), order.clone(), selection.clone());
         let dragging = dragging.clone();
         move |s: PointerInputScope| {
@@ -66,12 +70,18 @@ pub fn MediaGrid(
                 selection.clone(), selection.clone(),
             );
             let order = order.clone();
+            let (press, tick) = (haptics.clone(), haptics.clone());
             let (dr1, dr2, dr3) = (dragging.clone(), dragging.clone(), dragging.clone());
             async move {
+                dr1.set(false); // (begun again in the middle of a drag, the grid's entries changed)
                 s.detect_drag_gestures_after_long_press(move |change: &PointerInputChange, _| {
                     if let Some(id) = item_at(&g1, &e1, &i1, before, change.position()) {
                         let mut sel = sel1.get();
+                        let had = sel.len();
                         sel.range_to(id, &order);
+                        if sel.len() != had {
+                            tick.perform_haptic_feedback(HapticFeedbackType::SegmentFrequentTick);
+                        }
                         sel1.set(sel);
                     }
                 })
@@ -83,6 +93,7 @@ pub fn MediaGrid(
                         let mut sel = sel2.get();
                         if sel.contains(id) { sel.start_drag(id) } else { sel.start(id) }
                         sel2.set(sel);
+                        press.perform_haptic_feedback(HapticFeedbackType::LongPress);
                     }
                 })
                 .await
@@ -207,7 +218,7 @@ pub fn MediaGrid(
                 })),
                 item_content = move |i: i32| match cells[i as usize] {
                     GridEntry::Item(x) => {
-                        let (open, sel) = (on_open.clone(), selection.clone());
+                        let (open, sel, held, haptics) = (on_open.clone(), selection.clone(), dragging.clone(), haptics.clone());
                         let id = items_c[x].id;
                         let selecting = selection.get().is_active();
                         GridCell(
@@ -216,10 +227,13 @@ pub fn MediaGrid(
                             selecting,
                             selection.get().contains(id),
                             Rc::new(move || {
-                                if sel.get().is_active() {
+                                if held.get() {
+                                    // (a long press let go where it was is a click too: it would undo its selection)
+                                } else if sel.get().is_active() {
                                     let mut s = sel.get();
                                     s.toggle(id);
                                     sel.set(s);
+                                    haptics.perform_haptic_feedback(HapticFeedbackType::SegmentTick);
                                 } else {
                                     open(x)
                                 }
