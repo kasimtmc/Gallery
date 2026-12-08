@@ -385,6 +385,12 @@ fn Preview(item: MediaItem) {
     }
 }
 
+/// A photo as the viewers ask for it: a JPEG scaled down as it is decoded (a big one is there several times as fast).
+#[kompozable]
+pub(crate) fn photo_request(data: ImageData) -> ImageRequest {
+    ImageRequest::Builder(&LocalPlatformContext.current()).data(data).allow_jpeg_dct_scaling(true).build()
+}
+
 #[kompozable]
 fn PhotoPage(item: MediaItem, leaving: MutableState<bool>, on_tap: Rc<dyn Fn()>, on_zoom: Rc<dyn Fn(bool)>) {
     let zoom = remember_zoomable_state(zoom_spec = ZoomSpec(max_zoom_factor = 8.0));
@@ -426,7 +432,7 @@ fn PhotoPage(item: MediaItem, leaving: MutableState<bool>, on_tap: Rc<dyn Fn()>,
     let shown = loaded.clone();
     if let Some(model) = model {
         AsyncImage(
-            model,
+            photo_request(model),
             None,
             modifier = Modifier
                 .fill_max_size()

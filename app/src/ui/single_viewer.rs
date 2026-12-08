@@ -20,7 +20,7 @@ pub fn SingleViewer(path: PathBuf, on_close: Rc<dyn Fn()>) {
         modifier = Modifier.fill_max_size().background(Color::Black),
         content = move || {
             AsyncImage(
-                path.to_string_lossy().to_string(),
+                crate::ui::viewer::photo_request(path.to_string_lossy().to_string().into()),
                 None,
                 modifier = Modifier.fill_max_size().zoomable(zoom.clone()),
                 content_scale = ContentScale::Inside,

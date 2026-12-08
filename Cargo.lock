@@ -1333,7 +1333,6 @@ dependencies = [
  "image-webp",
  "kompoz-runtime",
  "png",
- "zune-jpeg",
 ]
 
 [[package]]
