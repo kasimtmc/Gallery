@@ -31,6 +31,8 @@ pub fn ValueSlider(
     #[default(None)] label: Option<Label>,
     // its colour (the editor's accent by default; the player's is its theme's)
     #[default(ACCENT)] color: Color,
+    // a round thumb's size
+    #[default(18.dp())] thumb: Dp,
 ) {
     let range = value_range.clone();
     let state = remember_keyed((steps, value_range), move || SliderState::new(value, steps, range));
@@ -44,7 +46,7 @@ pub fn ValueSlider(
                 content = move || Text(text.clone(), color = INK, style = MaterialTheme::typography().label_large),
             );
         }
-        None => Box(modifier = Modifier.size(28.dp()).clip(CircleShape).background(color)),
+        None => Box(modifier = Modifier.size(thumb).clip(CircleShape).background(color)),
     });
     let track: Rc<dyn Fn(SliderState)> = Rc::new(move |st: SliderState| {
         let fraction = st.coerced_value_as_fraction();

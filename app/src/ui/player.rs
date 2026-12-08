@@ -416,6 +416,7 @@ fn Controls(
                             s2.set(None);
                         })),
                         color = MaterialTheme::color_scheme().primary,
+                        thumb = 16.dp(),
                     );
                     Row(
                         modifier = Modifier.fill_max_width(),
