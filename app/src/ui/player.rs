@@ -273,15 +273,16 @@ fn PlayerView(source: String, title: String, on_close: Rc<dyn Fn()>, player: Rc<
         zp.set_zoom(to);
     });
     let resized = size.clone();
-    let mut window = Modifier
+    let window = Modifier
         .fill_max_size()
         .background(Color::Black)
         .keep_screen_on()
         .screen_orientation(ActivityInfo::SCREEN_ORIENTATION_SENSOR)
         .screen_brightness(brightness.get().unwrap_or(WindowManagerLayoutParams::BRIGHTNESS_OVERRIDE_NONE));
-    if full.get() {
-        window = window.hide_system_bars();
-    }
+    // the system bars hidden in full screen, and whenever the phone is held sideways
+    let (w, h) = size.get();
+    let hide_bars = full.get() || w > h;
+    let window = if hide_bars { window.hide_system_bars() } else { window };
     Box(
         modifier = window
             .on_size_changed(move |s: IntSize| resized.set((s.width as f32, s.height as f32)))
