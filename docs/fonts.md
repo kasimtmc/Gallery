@@ -1,6 +1,7 @@
 # Fonts
 
-The watermarks' own letters, in `app/kompozResources/font/`:
+The fonts I ship with the app (for the watermarks), in `app/kompozResources/font/`. Add a font here only if its
+licence lets us carry it in a GPL app, and list it in this table:
 
 | File | Family | Licence |
 |------|--------|---------|
@@ -9,5 +10,5 @@ The watermarks' own letters, in `app/kompozResources/font/`:
 | roboto_mono_medium | Roboto Mono | Apache License 2.0 |
 | dejavu_serif | DejaVu Serif | Bitstream Vera / DejaVu licence (free) |
 
-Families downloaded from Google Fonts in the app are under their own licences (almost all SIL OFL 1.1), kept in the
-app's data on the device, not in this repository.
+Families the user downloads from Google Fonts inside the app are under their own licences (almost all SIL OFL 1.1)
+and stay in the app's data on the device, not in this repository.

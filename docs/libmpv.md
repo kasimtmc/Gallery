@@ -1,8 +1,8 @@
 # libmpv on Android
 
-Gallery's video player is libmpv (with FFmpeg), built for arm64-v8a by `scripts/build-libmpv-android.sh` with
-[mpv-android](https://github.com/mpv-android/mpv-android)'s build scripts. The `.so` files land in
-`android/app/libs/arm64-v8a/` and are not in git: run the script once after cloning (about 5 minutes, ~3 GB in
+Gallery's video player is libmpv (with FFmpeg). I build it for arm64-v8a with `scripts/build-libmpv-android.sh`, which
+drives [mpv-android](https://github.com/mpv-android/mpv-android)'s build scripts. The `.so` files land in
+`android/app/libs/arm64-v8a/` and aren't in git, so run the script once after cloning (about 5 minutes, ~3 GB in
 `build-libmpv/`).
 
 ```bash
@@ -10,10 +10,10 @@ sudo pacman -S --needed meson nasm gperf     # once (plus autoconf, automake, li
 MPV_ANDROID_COMMIT=1d3d90ab7c4f5f2e8939f90855b0ba56722851e3 scripts/build-libmpv-android.sh
 ```
 
-The script leaves mpv-android's SDK step out (it would install packages into the SDK) and uses the NDK already
-there (29.0.14206865) in place of the one mpv-android pins (r30).
+The script leaves mpv-android's SDK step out (it would install packages into your SDK) and uses the NDK you already
+have (29.0.14206865) in place of the one mpv-android pins (r30).
 
-## Versions of the first build (2026-12-06)
+## Versions of my first build (2026-12-06)
 
 | Part | Version |
 |---|---|

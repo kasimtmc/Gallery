@@ -1,8 +1,8 @@
 # AirLink ↔ plyGround apps: the Android contract (v1)
 
-Written by Gallery (2026-12-06) for the AirLink session to build AirLink's side. Gallery, Player and File Manager
-(plyGround's apps) use it; nothing in it changes how AirLink works with any other app (system and third-party
-galleries, music players, file managers keep exactly today's behaviour).
+This is what AirLink offers my other apps on Android (Gallery now, Player and File Manager later) and how an app
+uses it. I kept it small and explicit on purpose: nothing in it changes how AirLink works with any other app (system
+and third-party galleries, music players, file managers keep exactly today's behaviour).
 
 Package ids: AirLink `com.plyg.airlink`; Gallery `com.plyg.airgallery` (Player and File Manager later).
 
@@ -16,8 +16,8 @@ AirLink declares a permission all three parts below are guarded by:
     android:protectionLevel="signature" />
 ```
 
-plyGround's apps are signed with AirLink's release key (`airlink-release.jks`; debug builds with this machine's debug
-key, also shared), so they get it; no other app does. Apps declare `<uses-permission android:name="com.plyg.permission.AIRLINK_API" />`.
+I sign my apps with AirLink's release key (`airlink-release.jks`; debug builds share my machine's debug key), so
+they get it and no other app does. Apps declare `<uses-permission android:name="com.plyg.permission.AIRLINK_API" />`.
 
 Every part carries a version so an app can tell an old AirLink: the status provider's `api_version` column
 (this document: **1**). An app that finds no provider, or a lower version, hides what needs it.
@@ -86,9 +86,9 @@ video open in the viewer/player, else nothing (a grid alone sends nothing).
 Order in ForegroundContent for a plyGround app: this provider first; if it isn't there (an old app), today's path.
 Every other app: unchanged.
 
-## 3a. A send's progress (v1.1, asked by Gallery 2026-12-06)
+## 3a. A send's progress (v1.1)
 
-Kasim wants a send's progress shown while it runs: in AirLink's notification and in the app's own bar.
+A send's progress is shown while it runs: in AirLink's notification and in the app's own bar.
 
 - **AirLink's notification:** a send started through §1 shows AirLink's transfer notification with its progress (as
   AirLink's own sends do), whether or not `FROM_FLING`.

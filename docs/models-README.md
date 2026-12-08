@@ -10,8 +10,9 @@ library_name: onnxruntime
 
 # plyGround models
 
-The ONNX models plyGround's apps (Gallery first) download to run their AI tools on the device. Nothing is sent
-anywhere: the apps download these files once and run them locally on the user's photos.
+These are the ONNX models my apps (Gallery first) download to run their AI tools on the device. Nothing is sent
+anywhere: the apps download these files once and run them locally on the user's photos. I only take models whose
+licences allow commercial use.
 
 Each file is an unchanged copy of its source, except the five style models (see below). The apps check every file's
 size and SHA-256 after download (`SHA256SUMS`).

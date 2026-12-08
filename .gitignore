@@ -6,3 +6,12 @@
 /android/app/libs/
 /build-libmpv/
 /models/
+
+# Editors and assistants' own folders
+/.superpowers/
+/.claude/
+/.idea/
+/.vscode/
+
+# The docs as written for the coding agents (plans, steps, checks): kept on this machine only
+/docs-local/

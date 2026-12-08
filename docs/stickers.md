@@ -1,7 +1,7 @@
 # Sticker packs
 
-Other people's emoji sets, offered in the photo editor's Layers tab (Sticker → Packs) and downloaded only when the
-user asks. They live in the [gallery-stickers](https://github.com/kasimtmc/gallery-stickers) repository's latest
+I offer other people's emoji sets in the photo editor's Layers tab (Sticker → Packs); they are downloaded only when
+the user asks. They live in the [gallery-stickers](https://github.com/kasimtmc/gallery-stickers) repository's latest
 release: `packs.json` (the list), `<id>.stickers` (a pack) and `<id>-cover.webp`.
 
 | Pack | Source | Licence |

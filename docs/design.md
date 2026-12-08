@@ -1,0 +1,305 @@
+# Design and progress
+
+This is how Gallery is put together, why I made the choices I made, and where the work stands. If you want to change
+something, read the part about it first: most rules here exist because the obvious way went wrong once.
+
+## What Gallery is for
+
+I wanted a gallery that does two things the one on my phone doesn't:
+
+1. **Play almost any video**: AVI, WMV, FLV, MKV, DTS and AC3 audio, ASS/SSA subtitles, including what the system's
+   player and ExoPlayer-based players can't open.
+2. **Edit photos with AI tools that run on the phone**: background removal, tap to select, object removal,
+   enhancement and super resolution, colorization, art styles, face restoration, beautify.
+
+It also works with [AirLink](https://github.com/kasimtmc/AirLink), my app for moving files between a phone and a
+computer: fling a photo to the computer, send a selection, open what arrives.
+
+## Rules I keep
+
+- **Photos never leave the user's devices.** The only network traffic is downloading model files, sticker packs and
+  Google Fonts, each when the user first asks for it. No photo, video, statistic or analytics goes anywhere. The
+  `INTERNET` permission exists for those downloads only.
+- **The original is never changed without asking.** An edit is a set of values until it is saved. Saving writes a
+  copy by default (same album, `<name>_edited.jpg`); writing over the original goes through Android's own
+  confirmation (`createWriteRequest`). Deleting, trashing and favouriting go through the system's requests too.
+- **AirLink's behaviour with other apps doesn't change.** Gallery talks to AirLink through a small contract
+  ([airlink-contract.md](airlink-contract.md)), never by AirLink reading the screen.
+- **The grid stays smooth.** 20 000 items open in under a second and scroll at 120 Hz without late frames
+  ([perf.md](perf.md)).
+- **No cloud AI, no accounts, no cloud backup, no social feed.**
+
+## Constraints
+
+- **Rust on [KompozR](https://github.com/kasimtmc/KompozR).** Everything the app draws, encodes or lays out goes
+  through KompozR: the screens, the editor's off-screen drawing, text, JPEG encoding. When KompozR lacks something, I
+  add it to KompozR rather than pull in another library (no tiny-skia, ab_glyph or the like for things KompozR can
+  do). Kotlin is kept to Android-only glue (`GalleryBridge.kt`). I avoid Google and AndroidX libraries; Media3
+  Transformer in the video editor is a stopgap until KompozR's transformer, and the player waits for KompozR's own
+  Android engine rather than move to ExoPlayer.
+- **Android 11+ (minSdk 30), targetSdk 36, arm64-v8a only.** API 30 is the first with the trash and the system's
+  delete and write confirmations.
+- **GPL-3.0-or-later.** mpv and FFmpeg are built GPL, so every dependency must be GPLv3-compatible (KompozR is
+  Apache-2.0, ONNX Runtime MIT). AirLink isn't affected: the two talk across processes.
+- **AI models must allow commercial use** (Apache-2.0, MIT, BSD). I left out models whose licences don't: RMBG-1.4,
+  CodeFormer, SDXL-Turbo, AnimeGAN, White-box Cartoon, Zero-DCE, nllb-clip. Models and licences:
+  [models-README.md](models-README.md).
+- **One version** in `VERSION`; Android's versionCode is major·10000 + minor·100 + patch, as in AirLink.
+- **Strings** in English and Turkish only through `app/kompozResources` (no text in code).
+
+## Architecture
+
+### Crates
+
+| Crate | What it holds |
+|---|---|
+| `crates/gallery-index` | What a media item is; day and month groups; albums; selection; EXIF; places (GeoNames data, named offline); memories; the thumbnails' disk cache |
+| `crates/gallery-edit` | Photo editing as data and pixels: `EditStack` (one value per tool, not a list of operations), `History` (undo, redo, a slider's live value), `render`, geometry, colour, layers, drawing strokes, watermark settings, beautify, collages, video edits, export |
+| `crates/gallery-ai` | The AI tools on ONNX Runtime (`ort`) and the models' catalogue (files, sizes, SHA-256, features) |
+| `crates/plyg-mpv` | libmpv bindings: the client API loaded at run time with `dlopen`, a safe handle, events on a thread of their own, and the player's pure logic (state, drag-to-seek, levels, speeds) |
+| `app` | The KompozR UI, the platform bridge, thumbnail workers, downloads, the search and places indexes, and what is drawn with KompozR (watermarks, layers, drawing, collages) |
+
+The crates don't depend on a platform and are unit-tested on the desktop, most of them against real files and, where
+a model is present, real models (tests skip when a model is missing). Put logic that can be tested without a screen
+in a crate; keep drawing, gestures and the platform in the app. `plyg-*` crates don't depend on Gallery: my other
+apps will use them.
+
+### The platform bridge
+
+`app/src/platform/mod.rs` is the trait the app sees: the library, permission, thumbnails, the cache and data folders,
+delete/trash/favourite, save a copy, overwrite, share, AirLink. `android.rs` implements it with JNI calls into
+`GalleryBridge.kt`; `desktop.rs` scans `~/Pictures` (or `$GALLERY_DIR`) so the app runs on the desktop for
+development.
+
+- MediaStore rows cross JNI as UTF-8 text, one item per line, tab-separated in `MediaItem`'s field order
+  (`gallery_index::media_from_rows` skips bad lines). It's simple and fast enough for 20 000 rows.
+- A `ContentObserver` tells Rust the library changed; Rust waits 300 ms (a camera burst becomes one read) and reads
+  again. The last read is kept in `cache/library.tsv` and shown first on the next start, so the grid appears before
+  MediaStore answers.
+- Items without a date taken fall back to their modification time, so they land on the right day instead of the top.
+- Permission is three-state (none, partial "selected photos", full); partial access shows a bar asking for all.
+- Files are read by path (Android 11+ allows it with the media permission); videos from other apps come in as
+  `fd://N` from a detached `ParcelFileDescriptor`.
+
+### State
+
+UI state is KompozR's `MutableState`. Small app-wide states live in statics behind `OnceLock` (`settings.rs`,
+`pins.rs`, the collage screen's open state, the models' screen); reading one in a composition recomposes it when it
+changes. Settings (`settings.txt`) and pins (`pinned.txt`) are plain text files in the app's data folder.
+
+### How an edit becomes pixels
+
+```text
+EditStack ──render()──▶ RgbaImage ──KompozR draws over it──▶ ImageBitmap ──encode_jpeg──▶ file
+            (beautify, geometry,      (layers, drawing strokes,              (EXIF copied from the
+             colour, filters)          watermark)                              original, orientation 1)
+```
+
+- `render(src, stack, max_side)` is pure Rust and runs on a worker. The preview runs it on a copy no bigger than
+  1600 px (30 ms after the last change, so a slider drag renders once), saving on the full-size picture. Both go
+  through the same function, so what is saved is what was seen.
+- Photos are read with their EXIF orientation applied (`load_oriented`); the saved file gets the original's EXIF
+  (camera, time, GPS) with the orientation set to 1, because the pixels are turned now.
+- Layers, strokes and watermarks are data in the stack, positioned as fractions of the picture so a crop or a smaller
+  preview keeps them where they were. KompozR draws them: on screen in a `Canvas`, and for saving into an off-screen
+  `ImageBitmap` (`Canvas::from_image`) on the UI thread. KompozR tiles bitmaps bigger than the GPU's textures (up to
+  32768 px), so a 200 MP save works.
+- A picture with see-through parts (a cut-out) is saved as PNG, everything else as JPEG at quality 92.
+
+### Threads
+
+- The UI thread runs KompozR's composition and all drawing, off-screen drawing for saves included.
+- `with_context_background(Dispatchers::IO | Default, …)` runs decoding, `render`, AI models and file writes.
+- Thumbnails have three workers. They take the newest request first (what the user stopped on after a fling) and skip
+  cells that left the screen. A failed thumbnail is remembered (a `.fail` file) so a broken file isn't retried
+  forever, except for a file changed in the last minute (just saved over, maybe still being written): that one is
+  retried a few times and its failure isn't kept.
+- mpv's events arrive on mpv's own thread and are turned into KompozR state.
+
+## Browsing
+
+- **Grid** by day and month; a pinch changes the density (two steps, ×1.25 / ×0.8 gathered). Thumbnails are 256 px,
+  512 px for the two biggest densities, made with `ContentResolver.loadThumbnail` (mpv for AVI, WMV and other videos
+  the system can't read), cached on disk up to 500 MB, least recently used out first.
+- **Selection:** a long press starts it, a drag after it selects the run under the finger. The bar shares,
+  favourites, trashes, restores, sends with AirLink and makes a collage (2–9 photos).
+- **Viewer:** one page per item; pinch and double-tap zoom; a drag down closes it (past a fifth of the height). If the
+  library changes under it, it stays on the same item, or the next one, and closes when none is left.
+- **Albums:** favourites, videos and the trash on top, then folders (the camera's first), then pinned albums.
+- **Places:** each item's GPS (EXIF, a video's container) is named on the device from GeoNames' `cities5000`
+  (`places.bin`, built by `scripts/build-places.py`) and kept in `places.tsv`. Android only shows GPS with
+  `ACCESS_MEDIA_LOCATION`.
+- **Memories** (`memories.rs`): "on this day" in earlier years, and trips: 3 to 12 days in a row away from home, home
+  being where most photos were taken (grouped by country abroad, by province at home).
+- **Search:** SigLIP 2 (base, patch 32, 256 px) puts photos and text in one 768-dimensional space. Every item's vector
+  is made in the background from the grid's own 256 px thumbnail (no extra decoding), newest first, and kept in
+  `cache/search/<id>_<modified>.vec` (3 KB each, about 61 MB in memory for 20 000 items). A query matches in Turkish
+  or English; "İSTANBUL" and "istanbul" are the same. I picked SigLIP 2 for speed: mSigLIP B/16 is better in Turkish
+  but four to five times slower, nllb-clip is non-commercial.
+- **Opening from other apps:** `ACTION_VIEW` for `image/*` and `video/*`. A photo found in MediaStore opens in the
+  normal viewer, otherwise in a single viewer; a video opens in Gallery's player.
+- **Settings:** theme (automatic, light, dark) and the system's dynamic colours (from the wallpaper). The editor, the
+  player and the collage screen are always dark: colours are judged better on dark.
+
+## Video
+
+### Player
+
+libmpv with FFmpeg, built for arm64 from mpv-android's scripts ([libmpv.md](libmpv.md)); the binaries aren't in git.
+mpv draws straight into a surface (`vo=gpu`, `gpu-context=android`, `wid` = the `android.view.Surface` of KompozR's
+`AndroidExternalSurface`, behind the window), and the KompozR controls are drawn over it, so no frame is copied.
+
+Options: `hwdec=mediacodec,mediacodec-copy`, `ao=audiotrack,opensles`, `keep-open=yes`, `idle=once`,
+`input-default-bindings=no`. When the surface goes away mpv gets `vo=null` and drops `wid`, so nothing leaks when the
+user leaves.
+
+Controls hide after 3 s of playing. Gestures: a tap shows or hides them, double tap seeks 10 s, a horizontal drag
+seeks (the full width is 90 s, or the whole video if shorter), a vertical drag changes brightness on the left and
+volume on the right, two fingers zoom 1–4×. Audio and subtitle tracks, external subtitle files, speed (0.25–4×),
+loop, rotation follows how the phone is held, full screen by its button, picture-in-picture by its button or when
+the user leaves while it plays. ASS subtitles get Roboto so Turkish letters show.
+
+### Video editor
+
+A timeline of frames scrolls under a fixed playhead. Parts can be split, deleted and trimmed by their yellow handles,
+each with its own speed and volume; the whole can be turned and muted, and adjusted and filtered like a photo (the
+per-pixel tools only, as one 33³ 3D LUT: an mpv shader in the preview, Media3's `SingleColorLut` in the export).
+Undo and redo work as in the photo editor. Saving writes a copy next to the video:
+
+- only cut, turned or muted: no re-encoding (`MediaExtractor` + `MediaMuxer`), seconds, no quality lost; the start
+  snaps to the keyframe before it;
+- anything else: re-encoded with Media3 Transformer, with a progress percentage.
+
+Things to know: MediaMuxer only writes MP4/3GP, so MKV, AVI and WMV can't be cut without re-encoding. The phone's
+Dolby Vision videos can't be written as Dolby Vision by Media3's MP4 writer, so they are exported as HEVC (the
+HDR10/HLG base is kept when colours aren't touched). Colour-adjusted HDR is tone-mapped to SDR because Media3 doesn't
+apply a LUT in HDR; KompozR's transformer will keep HDR.
+
+## Photo editor
+
+Tabs, in order: AI, Crop, Adjust, Filters, Beautify, Layers, Draw, Watermark. Leaving with unsaved changes asks
+first; a button shows the original while held.
+
+### Crop, adjust, filters
+
+Free or fixed ratios (original, 1:1, 4:3, 3:2, 16:9), straighten (−45° to 45°, cropped to the largest rectangle
+inside so no empty corners show), quarter turns, flip. Adjustments run from −1 to 1, 0 doing nothing: exposure,
+contrast, highlights, shadows, temperature, tint, saturation, sharpness, vignette. Eight filters (vivid, warm, cool,
+mono, sepia, faded, drama, film) with a strength.
+
+### Beautify
+
+`gallery-edit/src/beauty.rs`. It works on the picture the edit starts from, before the crop and colour, and the tab
+shows that picture uncropped so touches land where they look.
+
+- **Skin:** smoothing that keeps edges (each pixel blended with a blur of itself less where it differs a lot from it,
+  so eyes, brows and lips stay sharp), lightening and warming, all on a skin mask: skin colour in YCbCr, near the
+  faces found (a little everywhere when none were).
+- **Face:** slimmer, bigger eyes, smaller nose, a smile, as soft warps round each face's five points (eyes, nose,
+  mouth corners) from YuNet, applied to every face at once. Only YuNet (232 KB) is needed; it downloads as a feature of
+  its own, apart from the 340 MB face restorer.
+- **Body:** a reshaping brush (each drag move is a `Push`, summed) and longer legs (everything under a line stretched
+  down, the picture taller; `Beauty::unstretch` maps touches back). I left out an automatic body slimmer: it would need
+  the 190 MB person matte and isn't reliable.
+
+### Layers
+
+`gallery-edit/src/layers.rs`, `app/src/layers`. Other photos blended in (normal, multiply, screen, overlay, soft
+light, lighten, darken, difference; edges faded by a radial mask), our own drawn shapes, emoji, sticker packs,
+cut-outs (the subject of a photo found by BiRefNet, cropped, kept in the app's data), and texts in any downloaded
+Google font, with a plate behind if wanted. Each is placed by its centre, width and turn as fractions of the picture.
+A tap chooses a layer, two fingers move, scale and turn it, a pause makes the gesture one undo step; a double tap on
+a text edits it in place with the keyboard. A layer not blended normally, or feathered, is drawn in a layer of its
+own (`save_layer`) so its blend mode applies to it alone.
+
+### Drawing
+
+`gallery-edit/src/markup.rs`, `app/src/markup.rs`. Pen, highlighter (see-through, multiply, so text under it stays
+readable), neon (a glow of wider faint strokes under a bright core), mosaic and blur (the photo made small with KompozR
+by halving it again and again, drawn back into the stroke's shape with `SrcIn`: unsmoothed for mosaic, smoothed for
+blur). Free strokes (smoothed through their midpoints), lines, arrows, boxes, ellipses; a mosaic or blur box or
+ellipse is filled. The eraser removes whole strokes it touches. While a finger draws, the stroke is the history's
+live step; letting go makes it a step. Order on the picture: photo, layers, strokes, watermark.
+
+### Watermarks
+
+`gallery-edit/src/watermark.rs`, `app/src/watermark`. 38 designs in 9 categories (strips, camera frames, film,
+captions and more), filled from the photo's EXIF (camera, lens, focal length in 35 mm terms, exposure, time, place) and
+the phone's own sold name. Settings: place and alignment, size, what to show, date format, custom text, font
+(bundled or any Google Font), theme, border, opacity, a badge. When texts don't fit side by side they are shrunk
+together. Google Fonts are listed from fonts.google.com's metadata, each name drawn in its own letters, and a family's
+regular and bold files are downloaded on first use (`app/src/gfonts.rs`).
+
+### Collage
+
+`gallery-edit/src/collage.rs`, `app/src/collage.rs`, `app/src/ui/collage.rs`. 2 to 9 selected photos in templates
+(rows or columns of 1–4, even or with a single photo bigger; templates that would draw the same cells are listed once)
+or laid freely as layers. Ratio (1:1, 4:5, 3:4, 9:16, 16:9), margin, spacing, corners (one radius for every cell,
+measured on the whole collage, shrunk only where a cell is too small), and a colour or a blurred photo behind. A
+cell's photo always covers its cell; it is dragged and pinched inside it, swapped with another cell or replaced from
+the library. Saved as a new JPEG beside the first photo, 3600 px on its longer side, with the photos read at a size
+that depends on how many there are.
+
+## AI tools
+
+`crates/gallery-ai`, `app/src/ui/editor/ai.rs`, `app/src/downloads.rs`. ONNX Runtime comes from `ort` on the desktop
+and from the `onnxruntime-android` AAR's library on the phone, loaded at run time. Each tool is a pure function
+(picture in, mask or picture out) and runs on a worker; its result becomes a new full-size base of the edit, so colour
+and crop still apply and undo goes back past it.
+
+| Tool | Model | How it runs |
+|---|---|---|
+| Background removal, cut-outs | BiRefNet lite 512 | The 1024 export reached 7.3 GB on the phone and got the app killed at 6 GB; the 512 one peaks under 2 GB |
+| Tap to select (keep or remove) | MobileSAM | The picture is encoded once (the slow part); each tap only runs the decoder |
+| Object removal by brush | big-lama | Run on the region round the mask, scaled so the hole is about 200 px in the model (longer side 384–1024); at 1024 a big hole came out as grey haze. Fine grain lost by scaling is put back from around the hole; on a plain ground the fill's tone is taken from the ground |
+| Enhance | Real-ESRGAN general x4v3 | ×2 up to 1024 px; bigger photos are cleaned at half size (at most 1536) and come back at their own size; 256 px tiles with 16 px overlap |
+| Super resolution | Real-ESRGAN general x4v3 | ×4 up to 1000 px, else ×2, at most 6000 px on the longer side; works on at most 1500 px |
+| Colorize | DDColor tiny | Colours found at 512 from the lightness, put back with the photo's own full-size lightness, so no detail is lost |
+| Art styles, pencil drawing | fast neural style (5 styles), Informative Drawings | Longer side 1024, back at full size. The style models declared a fixed 224×224 input; `scripts/free-onnx-dims.py` freed their height and width |
+| Face restoration | YuNet + GFPGAN 1.4 | Each face aligned on FFHQ's 512 template by its five points, restored, put back with feathered edges |
+| Beautify's face points | YuNet | |
+| Content search | SigLIP 2 (int8) | See browsing |
+
+Only one of the big models (BiRefNet, big-lama, DDColor) stays loaded at a time, and ONNX Runtime's CPU arena is off
+so memory goes back after each run: the phone kills the app around 6 GB. Every tool keeps the picture's alpha.
+
+**Downloads.** Models aren't in the APK. The first time a tool is touched (not when the app or the tab opens), the
+user is asked to download it, with its size; after that it runs by itself. Files come from my Hugging Face repository
+[kasimtmc/plyg-models](https://huggingface.co/kasimtmc/plyg-models); Kotlin downloads them into a `.part` file (going
+on with a `Range` request after an interruption), Rust checks size and SHA-256 and only then puts the file in place.
+A file that doesn't match is deleted: a broken model can crash ONNX Runtime. A model two features share (YuNet) stays
+when one of them is deleted. The models' screen lists what is on the phone and deletes it.
+`scripts/upload-models.sh` checks the files against `models/SHA256SUMS` and uploads them with the model card.
+
+## Stickers
+
+Four third-party emoji sets (Fluent Emoji 3D, Twemoji, OpenMoji, Noto Emoji), packed by
+`scripts/build-sticker-packs.py` into one file each and downloaded on demand from
+[kasimtmc/gallery-stickers](https://github.com/kasimtmc/gallery-stickers) ([stickers.md](stickers.md)). A sticker put
+on a photo is copied out of its pack, so removing a pack leaves edits as they are.
+
+## Progress
+
+**Done**
+- Browsing, viewer, albums, pinned albums, places, memories, content search, opening from other apps.
+- Video player (libmpv) and the video editor's first two stages (parts with speed and volume, turn, mute,
+  adjustments and filters, export).
+- The photo editor with every tab above, the collage, full-size saving through KompozR.
+- AI tools and their downloads.
+- AirLink: fling and "send to computer", with progress.
+- Settings (theme and system colours), the app's own slider, centred tool cards, the app icon
+  ([design/icon.svg](design/icon.svg)).
+
+**Waiting on KompozR**
+- An Android media engine without ExoPlayer: NDK `AMediaCodec` decoding into KompozR's hardware-buffer video path,
+  AAudio for sound, a single-frame grab. When it lands, the player moves to KompozR's `VideoPlayerSurface`, and video
+  thumbnails and editor frames move off mpv.
+- KompozR's transformer, to replace Media3 Transformer and to do the video editor's next stages: text, aspect ratio
+  and crop, several clips and music. I'm not writing those on Media3 only to rewrite them later.
+
+**Next**
+- The desktop version: Linux, then Windows. The desktop development build already shows a folder; it needs its own
+  index and thumbnails, and the player's desktop engine.
+- The settings rows marked "coming soon": grid and memories, editor (saving quality and default), videos, AirLink.
+- Later: people albums, text recognition, duplicate cleanup, sky replacement, portrait blur, a locked album, and heavy
+  AI work sent to the user's own computer.
