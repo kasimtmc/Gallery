@@ -144,9 +144,16 @@ pub fn CollageScreen(items: Vec<MediaItem>, library: Arc<[MediaItem]>, on_close:
                 let tmp = dir.join("collage.jpg");
                 let src = PathBuf::from(&first.path);
                 let quality = crate::settings::get().quality;
+                let paths = c.photos.clone();
                 let written = with_context_background(Dispatchers::IO, {
                     let tmp = tmp.clone();
-                    move || async move { crate::ui::editor::save::write(&bitmap, &src, &tmp, quality) }
+                    move || async move {
+                        // (the photos' colour profile where they all have the same one)
+                        let mut profiles = paths.iter().map(|p| gallery_edit::color_profile(std::path::Path::new(p)));
+                        let one = profiles.next().flatten();
+                        let profile = if profiles.all(|p| p == one) { one } else { None };
+                        crate::ui::editor::save::write(&bitmap, &src, profile, &tmp, quality)
+                    }
                 })
                 .await;
                 if written && bridge().save_copy(&first, &tmp, &file_name()).is_some() {

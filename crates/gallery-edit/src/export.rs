@@ -1,10 +1,11 @@
 //! Reading a photo the way it is shown (its EXIF orientation applied) and writing an edit of it as a JPEG with the
-//! original's EXIF (camera, time, place), its orientation tag set to 1 since the pixels are turned now.
+//! original's EXIF (camera, time, place), its orientation tag set to 1 since the pixels are turned now, and its colour
+//! profile (the pixels are edited as the photo has them, a camera's often in Display P3).
 
 use crate::{EditStack, render};
-use image::{DynamicImage, ImageDecoder, ImageReader, RgbaImage};
-use img_parts::ImageEXIF;
+use image::{DynamicImage, ImageDecoder, ImageEncoder, ImageReader, RgbaImage};
 use img_parts::jpeg::Jpeg;
+use img_parts::{ImageEXIF, ImageICC};
 use std::path::Path;
 
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
@@ -24,6 +25,30 @@ pub fn load_oriented(path: &Path) -> Result<RgbaImage, Error> {
 fn exif_of(path: &Path) -> Option<img_parts::Bytes> {
     let bytes = std::fs::read(path).ok()?;
     Jpeg::from_bytes(bytes.into()).ok()?.exif()
+}
+
+/// The colour profile (ICC) a photo's pixels are in, if it has one for RGB (a grey or CMYK photo is RGB once read: its
+/// profile doesn't fit an edit of it).
+pub fn color_profile(path: &Path) -> Option<Vec<u8>> {
+    let mut decoder = ImageReader::open(path).ok()?.with_guessed_format().ok()?.into_decoder().ok()?;
+    decoder.icc_profile().ok()?.filter(|p| p.get(16..20) == Some(b"RGB "))
+}
+
+/// The EXIF and the colour profile put in before the picture's own segments, the profile's parts in order: img-parts
+/// puts them after the frame header, where some readers don't look.
+fn metadata_first(jpeg: &mut Jpeg) {
+    jpeg.segments_mut().sort_by_key(|s| match s.marker() {
+        m @ 0xE0..=0xEF => (m, if m == 0xE2 { s.contents().get(12).copied().unwrap_or(0) } else { 0 }),
+        _ => (0xFF, 0),
+    });
+}
+
+/// A JPEG with `profile` put in.
+pub fn with_color_profile(jpeg: Vec<u8>, profile: Vec<u8>) -> Result<Vec<u8>, Error> {
+    let mut jpeg = Jpeg::from_bytes(jpeg.into())?;
+    jpeg.set_icc_profile(Some(profile.into()));
+    metadata_first(&mut jpeg);
+    Ok(jpeg.encoder().bytes().to_vec())
 }
 
 /// Raw EXIF (TIFF) bytes read and changed in place.
@@ -127,17 +152,21 @@ pub fn has_clear_parts(img: &RgbaImage) -> bool {
 }
 
 /// `img` (an edit's base: the photo, or what an AI tool made of it) edited by `stack`, written to `out`: a JPEG of
-/// `quality` with `exif_from`'s EXIF, or a PNG if it has see-through parts (`out`'s extension is the caller's).
+/// `quality` with `exif_from`'s EXIF and colour profile, or a PNG if it has see-through parts (`out`'s extension is the caller's).
 pub fn export_image(img: &RgbaImage, exif_from: &Path, stack: &EditStack, out: &Path, quality: u8) -> Result<(), Error> {
-    write_image(render(img, stack, None), exif_from, out, quality)
+    write_image(render(img, stack, None), exif_from, color_profile(exif_from), out, quality)
 }
 
 /// A finished picture written to `out`: a JPEG of `quality` with `exif_from`'s EXIF (its orientation 1), or a PNG if it has
-/// see-through parts.
-pub fn write_image(img: RgbaImage, exif_from: &Path, out: &Path, quality: u8) -> Result<(), Error> {
+/// see-through parts; `profile`: the colour profile its pixels are in.
+pub fn write_image(img: RgbaImage, exif_from: &Path, profile: Option<Vec<u8>>, out: &Path, quality: u8) -> Result<(), Error> {
     let tmp = out.with_extension("part");
     if has_clear_parts(&img) {
-        img.save_with_format(&tmp, image::ImageFormat::Png)?;
+        let mut encoder = image::codecs::png::PngEncoder::new(std::io::BufWriter::new(std::fs::File::create(&tmp)?));
+        if let Some(p) = profile {
+            encoder.set_icc_profile(p)?;
+        }
+        img.write_with_encoder(encoder)?;
         std::fs::rename(tmp, out)?;
         return Ok(());
     }
@@ -153,6 +182,10 @@ pub fn write_image(img: RgbaImage, exif_from: &Path, out: &Path, quality: u8) ->
         }
         jpeg.set_exif(Some(exif.into()));
     }
+    if let Some(p) = profile {
+        jpeg.set_icc_profile(Some(p.into()));
+    }
+    metadata_first(&mut jpeg);
     let mut file = std::fs::File::create(&tmp)?;
     jpeg.encoder().write_to(&mut file)?;
     std::fs::rename(tmp, out)?;

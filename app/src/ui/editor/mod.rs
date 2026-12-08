@@ -215,7 +215,7 @@ pub fn Editor(item: MediaItem, items: Arc<[MediaItem]>, on_close: Rc<dyn Fn()>) 
                     match save::draw_over(&rendered, wm.as_ref(), &layers, &strokes, &wm_ctx) {
                         Some(bitmap) => with_context_background(Dispatchers::IO, {
                             let (tmp, src) = (tmp.clone(), src.clone());
-                            move || async move { save::write(&bitmap, &src, &tmp, quality) }
+                            move || async move { save::write(&bitmap, &src, gallery_edit::color_profile(&src), &tmp, quality) }
                         })
                         .await,
                         None => false,

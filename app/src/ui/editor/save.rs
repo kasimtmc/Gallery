@@ -1,6 +1,6 @@
 //! Saving an edit with layers or a watermark: the edit rendered at full size, its layers and watermark drawn over it
 //! with KompozR off screen (in tiles where it is bigger than the GPU's textures), written by KompozR as a JPEG with
-//! the photo's EXIF (marked upright: its pixels were turned as it said).
+//! the photo's EXIF (marked upright: its pixels were turned as it said) and its colour profile.
 
 use super::watermark::Ctx;
 use crate::platform::log;
@@ -52,18 +52,28 @@ pub fn draw_over(img: &RgbaImage, wm: Option<&Watermark>, layers: &[Layer], stro
 }
 
 /// Writes a drawn picture to `out`: a JPEG of `quality` with `exif_from`'s EXIF (upright), or a PNG where it has see-through
-/// parts (a cut-out's).
-pub fn write(bitmap: &ImageBitmap, exif_from: &std::path::Path, out: &std::path::Path, quality: u8) -> bool {
+/// parts (a cut-out's); `profile`: the colour profile its pixels are in.
+pub fn write(bitmap: &ImageBitmap, exif_from: &std::path::Path, profile: Option<Vec<u8>>, out: &std::path::Path, quality: u8) -> bool {
     let pixels = bitmap.pixels();
     if pixels.as_chunks::<4>().0.iter().any(|p| p[3] < 255) {
         let Some(img) = RgbaImage::from_raw(bitmap.width() as u32, bitmap.height() as u32, pixels.as_ref().clone()) else { return false };
-        return gallery_edit::write_image(img, exif_from, out, quality).is_ok();
+        return gallery_edit::write_image(img, exif_from, profile, out, quality).is_ok();
     }
     let exif = std::fs::read(exif_from).ok().and_then(|b| read_exif(&b)).map(gallery_edit::without_thumbnail);
     let exif = exif.and_then(|e| exif_with_orientation(&e, ExifOrientation::NORMAL));
     let Some(jpeg) = bitmap.encode_jpeg(&JpegOptions::new(quality as i32).with_exif(exif)) else {
         log("saving: the JPEG couldn't be made");
         return false;
+    };
+    let jpeg = match profile {
+        Some(p) => match gallery_edit::with_color_profile(jpeg, p) {
+            Ok(j) => j,
+            Err(e) => {
+                log(&format!("saving: the colour profile couldn't be put in: {e}"));
+                return false;
+            }
+        },
+        None => jpeg,
     };
     let tmp = out.with_extension("part");
     std::fs::write(&tmp, jpeg).is_ok() && std::fs::rename(&tmp, out).is_ok()

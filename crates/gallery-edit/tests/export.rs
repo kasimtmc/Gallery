@@ -98,3 +98,37 @@ fn a_lower_quality_makes_a_smaller_file() {
     assert!(size(85) < size(92));
     assert!(size(92) < size(100));
 }
+
+#[test]
+fn an_edit_keeps_the_photos_colour_profile() {
+    let profile = |space: &[u8; 4], len: usize| {
+        let mut p: Vec<u8> = (0..len).map(|i| (i % 251) as u8).collect();
+        p[16..20].copy_from_slice(space);
+        p
+    };
+    let photo = |name: &str, p: Vec<u8>| {
+        let o = out(name);
+        std::fs::write(&o, with_color_profile(std::fs::read(data("turned.jpg")).unwrap(), p).unwrap()).unwrap();
+        o
+    };
+    // (the long one takes more than one of the file's segments)
+    for len in [600, 150_000] {
+        let rgb = profile(b"RGB ", len);
+        let src = photo("profile.jpg", rgb.clone());
+        let o = out("profile-edit.jpg");
+        export(&src, &EditStack::default(), &o).unwrap();
+        assert!(color_profile(&o) == Some(rgb.clone()), "{len}");
+        assert_eq!(read_orientation(&o), Some(1));
+        // the EXIF, then the profile, both before the frame header (readers stop looking there)
+        let bytes = std::fs::read(&o).unwrap();
+        let at = |what: &[u8]| bytes.windows(what.len()).position(|w| w == what).unwrap();
+        let frame = at(&[0xFF, 0xC0, 0, 17]);
+        assert!(at(b"Exif\0\0") < at(b"ICC_PROFILE\0\x01") && at(b"ICC_PROFILE\0\x01") < frame, "{len}");
+        let clear = image::RgbaImage::from_pixel(8, 6, image::Rgba([10, 20, 30, 0]));
+        let o = out("profile-edit.png");
+        export_image(&clear, &src, &EditStack::default(), &o, QUALITY).unwrap();
+        assert!(color_profile(&o) == Some(rgb), "{len}");
+    }
+    assert_eq!(color_profile(&photo("grey.jpg", profile(b"GRAY", 600))), None);
+    assert_eq!(color_profile(&data("turned.jpg")), None);
+}
