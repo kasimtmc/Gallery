@@ -118,9 +118,11 @@ impl Player {
         let _ = self.mpv.command(&["seek", &format!("{:.3}", ms as f64 / 1000.0), "relative"]);
     }
 
-    /// The picture zoomed by `factor` (1: fitted; mpv's `video-zoom` is its log2).
-    pub fn set_zoom(&self, factor: f32) {
-        let _ = self.mpv.set_property("video-zoom", &format!("{:.3}", factor.max(1.0).log2()));
+    /// The picture zoomed by `factor` (1: fitted; mpv's `video-zoom` is its log2) and moved by parts of its zoomed size.
+    pub fn set_zoom(&self, factor: f32, by: (f32, f32)) {
+        let _ = self.mpv.set_property("video-zoom", &format!("{:.4}", factor.max(1.0).log2()));
+        let _ = self.mpv.set_property("video-pan-x", &format!("{:.4}", by.0));
+        let _ = self.mpv.set_property("video-pan-y", &format!("{:.4}", by.1));
     }
 
     /// The picture turned `degrees` more (as shown; the file is untouched).

@@ -1,8 +1,9 @@
 //! KompozR's own player as the player screen's engine (on Android its MediaCodec engine: the phone's decoders into
 //! KompozR's renderer, AAudio for the sound; no ExoPlayer). What it can't play goes to mpv (`ui/player.rs` decides).
 
-use super::engine::Engine;
-use kompoz::media_engine::{AndroidEngine, MediaTrack, TrackType, set_default_android_engine};
+use super::engine::{Engine, Zoom};
+use gallery_index::video_format::{Hdr, VideoFormat};
+use kompoz::media_engine::{AndroidEngine, DynamicRange, MediaProbe, MediaTrack, TrackType, probe_media, set_default_android_engine};
 use kompoz::media_player::{SubtitleTrack, VideoPlayerState};
 use kompoz::prelude::*;
 use plyg_mpv::player::{PlayerState, Track, Tracks};
@@ -29,6 +30,34 @@ pub fn uri_of(source: &str) -> String {
         Some(n) => format!("fd:{n}"),
         None => source.to_string(),
     }
+}
+
+/// A video's dynamic range, size and frame rate, for the viewer's labels (nothing is played).
+pub async fn format_of(path: String) -> Option<VideoFormat> {
+    let v = probe_media(path).await?.video?;
+    let hdr = match v.dynamic_range {
+        DynamicRange::Sdr => Hdr::Sdr,
+        DynamicRange::Hlg => Hdr::Hlg,
+        DynamicRange::Hdr10 => Hdr::Hdr10,
+        DynamicRange::Hdr10Plus => Hdr::Hdr10Plus,
+        DynamicRange::DolbyVision { .. } => Hdr::DolbyVision,
+    };
+    Some(VideoFormat { hdr, width: v.width.max(0) as u32, height: v.height.max(0) as u32, fps: v.frame_rate.unwrap_or(0.0) })
+}
+
+/// Whether the media has sound KompozR's engine is known not to play yet (its stage 18): told before it opens, so mpv
+/// plays it from the start.
+pub async fn sound_for_mpv(source: &str) -> bool {
+    probe_media(uri_of(source)).await.is_some_and(|m| needs_mpv(&m))
+}
+
+/// DTS anywhere (in MP4 Android takes it for AAC and plays silence); AC3 and E-AC3 in Matroska (Android doesn't list
+/// them there). One such track is enough: mpv's menu has them all.
+fn needs_mpv(media: &MediaProbe) -> bool {
+    let matroska = media.mime_type.as_deref().is_some_and(|m| m.contains("matroska"));
+    media.audio_tracks.iter().filter_map(|t| t.mime_type.as_deref()).any(|m| {
+        m.starts_with("audio/vnd.dts") || (matroska && matches!(m, "audio/ac3" | "audio/eac3"))
+    })
 }
 
 /// Whether the media is in a container of which Android lists only some sound: Matroska (AC3, E-AC3 and DTS are left
@@ -67,7 +96,7 @@ fn head_hides_sound(head: &[u8]) -> bool {
 
 pub struct Kompoz {
     pub player: Rc<dyn VideoPlayerState>,
-    pub zoom: MutableState<f32>,
+    pub zoom: MutableState<Zoom>,
     ended: MutableState<bool>,
     external: RefCell<Vec<SubtitleTrack>>,
 }
@@ -77,7 +106,7 @@ impl Kompoz {
         let ended = mutable_state_of(false);
         let e = ended.clone();
         player.set_on_playback_ended(Some(Rc::new(move || e.set(true))));
-        Kompoz { player, zoom: mutable_state_of(1.0), ended, external: RefCell::new(Vec::new()) }
+        Kompoz { player, zoom: mutable_state_of(Zoom::FITTED), ended, external: RefCell::new(Vec::new()) }
     }
 
     fn duration_ms(&self) -> i64 {
@@ -136,6 +165,9 @@ impl Engine for Kompoz {
             // (the shape alone, until the track says its size)
             let r = p.aspect_ratio();
             size = ((r * 1000.0) as u32, 1000);
+        } else if (size.0 > size.1) != (p.aspect_ratio() > 1.0) {
+            // (a track's size may be the file's, before turning; the player's shape is as shown)
+            size = (size.1, size.0);
         }
         PlayerState {
             position_ms: (p.current_time() * 1000.0) as i64,
@@ -184,8 +216,8 @@ impl Engine for Kompoz {
         self.seek_to((self.player.current_time() * 1000.0) as i64 + ms);
     }
 
-    fn set_zoom(&self, factor: f32) {
-        self.zoom.set(factor.clamp(1.0, 4.0));
+    fn set_zoom(&self, zoom: Zoom, _picture: (f32, f32)) {
+        self.zoom.set(zoom);
     }
 
     fn set_speed(&self, speed: f32) {
@@ -242,6 +274,23 @@ impl Engine for Kompoz {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sound_android_misses_goes_to_mpv() {
+        let media = |container: &str, sounds: &[&str]| MediaProbe {
+            mime_type: Some(container.into()),
+            audio_tracks: sounds
+                .iter()
+                .map(|s| kompoz::media_engine::ProbedAudioTrack { mime_type: Some(s.to_string()), ..Default::default() })
+                .collect(),
+            ..Default::default()
+        };
+        assert!(needs_mpv(&media("video/x-matroska", &["audio/mp4a-latm", "audio/ac3"])));
+        assert!(needs_mpv(&media("video/mp4", &["audio/vnd.dts"])));
+        assert!(!needs_mpv(&media("video/mp4", &["audio/ac3"])));
+        assert!(!needs_mpv(&media("video/x-matroska", &["audio/opus"])));
+        assert!(!needs_mpv(&media("video/mp4", &[])));
+    }
 
     #[test]
     fn matroska_and_ts_may_hide_their_sound() {

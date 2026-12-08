@@ -13,8 +13,8 @@ pub trait Engine {
     fn toggle_pause(&self);
     fn seek_to(&self, ms: i64);
     fn seek_by(&self, ms: i64);
-    /// The picture zoomed by `factor` (1: fitted).
-    fn set_zoom(&self, factor: f32);
+    /// The picture zoomed and moved, `picture` its fitted size in px.
+    fn set_zoom(&self, zoom: Zoom, picture: (f32, f32));
     fn set_speed(&self, speed: f32);
     fn set_looping(&self, looping: bool);
     /// An audio track, by its id in the state's tracks.
@@ -46,8 +46,10 @@ impl Engine for super::Player {
     fn seek_by(&self, ms: i64) {
         super::Player::seek_by(self, ms)
     }
-    fn set_zoom(&self, factor: f32) {
-        super::Player::set_zoom(self, factor)
+    fn set_zoom(&self, zoom: Zoom, picture: (f32, f32)) {
+        // (mpv moves by parts of the zoomed picture)
+        let part = |by: f32, side: f32| by / (side * zoom.factor).max(1.0);
+        super::Player::set_zoom(self, zoom.factor, (part(zoom.x, picture.0), part(zoom.y, picture.1)))
     }
     fn set_speed(&self, speed: f32) {
         super::Player::set_speed(self, speed)
@@ -69,6 +71,35 @@ impl Engine for super::Player {
     }
 }
 
+/// A video's picture zoomed (1: fitted, to 4) and moved from the middle of the window (px).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Zoom {
+    pub factor: f32,
+    pub x: f32,
+    pub y: f32,
+}
+
+impl Zoom {
+    pub const FITTED: Zoom = Zoom { factor: 1.0, x: 0.0, y: 0.0 };
+
+    /// Two fingers on it: their middle was at `from` (from the window's middle) and moved by `pan`, they spread by
+    /// `spread`. What was between them stays between them, as far as the picture's edges allow.
+    pub fn pinched(self, from: (f32, f32), pan: (f32, f32), spread: f32, picture: (f32, f32), window: (f32, f32)) -> Zoom {
+        let factor = (self.factor * spread).clamp(1.0, 4.0);
+        let k = factor / self.factor;
+        Zoom { factor, x: from.0 + pan.0 - (from.0 - self.x) * k, y: from.1 + pan.1 - (from.1 - self.y) * k }.kept(picture, window)
+    }
+
+    /// Moved back so that no edge of the picture comes inside the window (in the middle where it is smaller).
+    pub fn kept(self, picture: (f32, f32), window: (f32, f32)) -> Zoom {
+        let keep = |by: f32, side: f32, room: f32| {
+            let most = ((side * self.factor - room) / 2.0).max(0.0);
+            by.clamp(-most, most)
+        };
+        Zoom { x: keep(self.x, picture.0, window.0), y: keep(self.y, picture.1, window.1), ..self }
+    }
+}
+
 /// Whether a source goes straight to mpv: containers Android's MediaExtractor doesn't read (by the file's name; a
 /// descriptor another app gave is tried with KompozR first).
 pub fn mpv_only(source: &str) -> bool {
@@ -80,6 +111,24 @@ pub fn mpv_only(source: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_is_between_the_fingers_stays_there() {
+        let (picture, window) = ((1000.0, 1000.0), (1000.0, 1000.0));
+        let z = Zoom::FITTED.pinched((200.0, -100.0), (0.0, 0.0), 2.0, picture, window);
+        assert_eq!(z, Zoom { factor: 2.0, x: -200.0, y: 100.0 });
+        // two fingers moved together move it, up to its edge
+        assert_eq!(z.pinched((0.0, 0.0), (50.0, 0.0), 1.0, picture, window).x, -150.0);
+        assert_eq!(z.pinched((0.0, 0.0), (-900.0, 0.0), 1.0, picture, window).x, -500.0);
+        // back to fitted: in the middle again
+        assert_eq!(z.pinched((300.0, 300.0), (0.0, 0.0), 0.1, picture, window), Zoom::FITTED);
+    }
+
+    #[test]
+    fn a_wide_picture_stays_in_the_middle_until_it_is_higher_than_the_window() {
+        let z = Zoom::FITTED.pinched((100.0, 100.0), (0.0, 80.0), 2.0, (1000.0, 500.0), (1000.0, 2000.0));
+        assert_eq!(z, Zoom { factor: 2.0, x: -100.0, y: 0.0 });
+    }
 
     #[test]
     fn old_containers_go_to_mpv() {

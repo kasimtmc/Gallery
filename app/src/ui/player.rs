@@ -2,21 +2,21 @@
 //! (the phone's decoders, drawn by KompozR); what it can't open, or whose sound it can't decode, plays on mpv (its
 //! own surface, under the UI) from where it was.
 //! A tap shows or hides the controls (they hide after 3 s of playing); double tap on the left or right seeks
-//! (10 s, or as the settings say); two fingers zoom the picture (1× to 4×); a horizontal drag seeks; a vertical drag on the left changes the brightness, on the right the volume.
+//! (10 s, or as the settings say); two fingers zoom the picture (1× to 4×) where they are and move it; a horizontal drag seeks; a vertical drag on the left changes the brightness, on the right the volume.
 //! Turned as the phone is held (its sensor, whatever the app's lock); full screen by its button (the system bars
 //! hidden); picture-in-picture
 //! by its button or by itself when the user leaves while it plays, with a play/pause action and no controls there.
 
 use crate::Res;
 use crate::player::Player;
-use crate::player::engine::{Engine, mpv_only};
-use crate::player::own::{Kompoz, uri_of, use_own_engine};
+use crate::player::engine::{Engine, Zoom, mpv_only};
+use crate::player::own::{Kompoz, copy, descriptor, hides_sound, rewind, sound_for_mpv, uri_of, use_own_engine};
 use crate::ui::labels::duration_text;
 use crate::ui::track_sheet::TrackSheet;
 use kompoz::prelude::*;
-use kompoz::ui::input::{PointerInputChange, PointerInputScope};
+use kompoz::ui::input::{PointerEventPass, PointerInputChange, PointerInputScope};
 use plyg_mpv::player::{SPEEDS, level_from_drag, seek_from_drag};
-use std::os::fd::IntoRawFd;
+use std::os::fd::AsRawFd;
 use std::rc::Rc;
 
 /// How far a double tap and the buttons jump.
@@ -64,7 +64,7 @@ pub fn PlayerScreen(source: String, title: String, on_close: Rc<dyn Fn()>) {
     LaunchedEffect((source.clone(), taken), async move {
         if taken && both.get() {
             delay(400).await;
-            crate::player::own::rewind(&again);
+            rewind(&again);
             both.set(false);
         }
     });
@@ -87,19 +87,26 @@ fn KompozScreen(source: String, title: String, on_close: Rc<dyn Fn()>, on_mpv: M
         state.set_subtitle_text_style(TextStyle { font_size: size, ..style });
         Rc::new(Kompoz::new(state.clone()))
     });
-    let (opening, opened) = (state.clone(), source.clone());
+    // (another app's file, opened again or its descriptor copied: kept while KompozR's engine plays it)
+    let lent = remember_keyed(source.clone(), || Rc::new(std::cell::RefCell::new(None::<std::fs::File>)));
+    let (opening, opened, mpv) = (state.clone(), source.clone(), on_mpv.clone());
     LaunchedEffect(source.clone(), async move {
         let source = opened;
-        // (a descriptor another app gave stays mpv's, should it take over: the file is opened again, or where that
-        // isn't allowed the descriptor copied, which shares its reading position)
-        let uri = match crate::player::own::descriptor(&source) {
-            Some(fd) => match open_again(fd) {
-                Some(d) => format!("fd:{d}"),
-                None => {
-                    shared.set(true);
-                    crate::player::own::copy(&source).map_or_else(|| uri_of(&source), |f| format!("fd:{}", f.into_raw_fd()))
-                }
-            },
+        if sound_for_mpv(&source).await {
+            rewind(&source);
+            mpv.set(Some(0));
+            return;
+        }
+        rewind(&source);
+        // (the descriptor stays mpv's, should it take over: the file is opened again, or where that isn't allowed the
+        // descriptor copied, which shares its reading position)
+        let uri = match descriptor(&source) {
+            Some(fd) => {
+                let again = std::fs::File::open(format!("/proc/self/fd/{fd}")).ok();
+                shared.set(again.is_none());
+                *lent.borrow_mut() = again.or_else(|| copy(&source));
+                lent.borrow().as_ref().map_or_else(|| uri_of(&source), |f| format!("fd:{}", f.as_raw_fd()))
+            }
             None => uri_of(&source),
         };
         opening.open_uri(uri);
@@ -109,7 +116,7 @@ fn KompozScreen(source: String, title: String, on_close: Rc<dyn Fn()>, on_mpv: M
     let hides = remember_keyed(source.clone(), || mutable_state_of(false));
     let (looked, found) = (source.clone(), hides.clone());
     LaunchedEffect(source.clone(), async move {
-        found.set(with_context_background(Dispatchers::IO, move || async move { crate::player::own::hides_sound(&looked) }).await);
+        found.set(with_context_background(Dispatchers::IO, move || async move { hides_sound(&looked) }).await);
     });
     let silent = engine.sound_missing(hides.get());
     // the media's own subtitles off as it opens, when the settings say so (once its tracks are known)
@@ -141,20 +148,11 @@ fn KompozScreen(source: String, title: String, on_close: Rc<dyn Fn()>, on_mpv: M
     });
     let (picture, zoom) = (state.clone(), engine.zoom.clone());
     let surface: Rc<dyn Fn(Modifier)> = Rc::new(move |m: Modifier| {
-        kompoz::media_player::VideoPlayerSurface(
-            picture.clone(),
-            modifier = m.scale(zoom.get()),
-            // (the system's own surface for now: drawn as KompozR's content the picture is green on Adreno, a
-            // KompozR fix on the way; this surface doesn't zoom, KompozR's transforms don't reach it)
-            surface_type = kompoz::media_player::VideoSurfaceType::NativeLayer,
-        );
+        let z = zoom.get();
+        let m = m.graphics_layer(scale_x = z.factor, scale_y = z.factor, translation_x = z.x, translation_y = z.y);
+        kompoz::media_player::VideoPlayerSurface(picture.clone(), modifier = m);
     });
     PlayerView(source, title, on_close, engine as Rc<dyn Engine>, surface);
-}
-
-/// The file of a descriptor opened once more, with a reading position of its own.
-fn open_again(fd: i32) -> Option<i32> {
-    std::fs::File::open(format!("/proc/self/fd/{fd}")).ok().map(|f| f.into_raw_fd())
 }
 
 /// The player on mpv, from `at` ms.
@@ -309,13 +307,46 @@ fn PlayerView(source: String, title: String, on_close: Rc<dyn Fn()>, player: Rc<
             }
         }
     };
-    // Two fingers zoom (one finger is left to the drags).
-    let zoom = remember(|| mutable_state_of(1.0f32));
-    let (z, zp) = (zoom.clone(), player.clone());
-    let pinch = remember_transformable_state(move |_, factor, _, _| {
-        let to = (z.get() * factor).clamp(1.0, 4.0);
-        z.set(to);
-        zp.set_zoom(to);
+    // Two fingers zoom and move the picture (one finger is left to the drags). Seen before the drags and the controls:
+    // what two fingers do is nobody else's.
+    let zoom = remember(|| mutable_state_of(Zoom::FITTED));
+    let (vw, vh) = if state.rotation % 180 == 90 { (state.video_size.1, state.video_size.0) } else { state.video_size };
+    let shape = if vw > 0 && vh > 0 { vw as f32 / vh as f32 } else { 16.0 / 9.0 };
+    // the picture as it is fitted in the window
+    let fitted = move |(w, h): (f32, f32)| (w.min(h * shape), h.min(w / shape));
+    let pinch = {
+        let (zoom, player, size) = (zoom.clone(), player.clone(), size.clone());
+        move |s: PointerInputScope| {
+            let (zoom, player, size) = (zoom.clone(), player.clone(), size.clone());
+            async move {
+                s.await_pointer_event_scope(move |s| async move {
+                    loop {
+                        let e = s.await_pointer_event_with(PointerEventPass::Initial).await;
+                        if e.changes.iter().filter(|c| c.pressed && c.previous_pressed).count() < 2 {
+                            continue;
+                        }
+                        let (from, pan, window) = (e.calculate_centroid(false), e.calculate_pan(), size.get());
+                        let from = (from.x - window.0 / 2.0, from.y - window.1 / 2.0);
+                        let to = zoom.get().pinched(from, (pan.x, pan.y), e.calculate_zoom(), fitted(window), window);
+                        if to != zoom.get() {
+                            zoom.set(to);
+                            player.set_zoom(to, fitted(window));
+                        }
+                        e.changes.iter().for_each(|c| c.consume());
+                    }
+                })
+                .await
+            }
+        }
+    };
+    // (the phone turned, picture-in-picture: its edges are elsewhere)
+    let (z, zp, window_size) = (zoom.clone(), player.clone(), size.get());
+    LaunchedEffect((window_size.0 as i32, window_size.1 as i32, vw, vh), async move {
+        if z.get() != Zoom::FITTED {
+            let to = z.get().kept(fitted(window_size), window_size);
+            z.set(to);
+            zp.set_zoom(to, fitted(window_size));
+        }
     });
     let resized = size.clone();
     let window = Modifier
@@ -331,7 +362,7 @@ fn PlayerView(source: String, title: String, on_close: Rc<dyn Fn()>, player: Rc<
     Box(
         modifier = window
             .on_size_changed(move |s: IntSize| resized.set((s.width as f32, s.height as f32)))
-            .transformable_with_can_pan(pinch, |_| false)
+            .pointer_input((source.clone(), 2, shape.to_bits()), pinch)
             .pointer_input((source.clone(), 0), taps)
             .pointer_input((source.clone(), 1), drags),
         content = move || {

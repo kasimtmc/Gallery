@@ -507,7 +507,6 @@ fn MotionClip(item: MediaItem, on_end: Rc<dyn Fn()>) {
             kompoz::media_player::VideoPlayerSurface(
                 player.clone(),
                 modifier = Modifier.fill_max_size(),
-                surface_type = kompoz::media_player::VideoSurfaceType::NativeLayer, // (as the player's, for now)
             );
             // (the picture until then)
             if !started {
@@ -524,11 +523,7 @@ fn VideoPage(item: MediaItem, flying: MutableState<bool>, on_tap: Rc<dyn Fn()>, 
     let format = remember_keyed(item.id, || mutable_state_of(None::<gallery_index::video_format::VideoFormat>));
     let (path, found) = (item.path.clone(), format.clone());
     LaunchedEffect(item.id, async move {
-        let read = with_context_background(Dispatchers::IO, move || async move {
-            crate::platform::bridge().video_format(&path).and_then(|t| gallery_index::video_format::VideoFormat::parse(&t))
-        })
-        .await;
-        found.set(read);
+        found.set(crate::player::own::format_of(path).await);
     });
     Box(
         modifier = Modifier.fill_max_size().clickable(on_click = move || on_tap()),

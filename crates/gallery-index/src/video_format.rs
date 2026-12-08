@@ -1,5 +1,5 @@
 //! What a video is, for the labels the viewer shows over it ("Dolby Vision", "HDR10", "4K60"): its dynamic range,
-//! its size and its frame rate, as the platform read them from the file.
+//! its size and its frame rate.
 
 /// A video's dynamic range.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -21,22 +21,6 @@ pub struct VideoFormat {
 }
 
 impl VideoFormat {
-    /// The platform's line: `kind\twidth\theight\tfps` (kind: `dv`, `hdr10+`, `hdr10`, `hlg`, `sdr`).
-    pub fn parse(text: &str) -> Option<VideoFormat> {
-        let mut f = text.trim().split('\t');
-        let hdr = match f.next()? {
-            "dv" => Hdr::DolbyVision,
-            "hdr10+" => Hdr::Hdr10Plus,
-            "hdr10" => Hdr::Hdr10,
-            "hlg" => Hdr::Hlg,
-            _ => Hdr::Sdr,
-        };
-        let width = f.next()?.parse().ok()?;
-        let height = f.next()?.parse().ok()?;
-        let fps = f.next().and_then(|s| s.parse().ok()).unwrap_or(0.0);
-        Some(VideoFormat { hdr, width, height, fps })
-    }
-
     /// Its dynamic range's label, none for SDR.
     pub fn hdr_label(&self) -> Option<&'static str> {
         match self.hdr {
@@ -71,15 +55,15 @@ mod tests {
 
     #[test]
     fn labels_of_a_phone_video() {
-        let v = VideoFormat::parse("dv\t3840\t2160\t29.97").unwrap();
+        let video = |hdr, width, height, fps| VideoFormat { hdr, width, height, fps };
+        let v = video(Hdr::DolbyVision, 3840, 2160, 29.97);
         assert_eq!(v.hdr_label(), Some("Dolby Vision"));
         assert_eq!(v.quality_label().as_deref(), Some("4K30"));
         // a portrait video is measured by its shorter side too
-        let p = VideoFormat::parse("sdr\t1080\t1920\t60").unwrap();
+        let p = video(Hdr::Sdr, 1080, 1920, 60.0);
         assert_eq!(p.hdr_label(), None);
         assert_eq!(p.quality_label().as_deref(), Some("1080p60"));
-        assert_eq!(VideoFormat::parse("hlg\t7680\t4320\t0").unwrap().quality_label().as_deref(), Some("8K"));
-        assert_eq!(VideoFormat::parse("sdr\t640\t480\t30").unwrap().quality_label(), None);
-        assert!(VideoFormat::parse("garbage").is_none());
+        assert_eq!(video(Hdr::Hlg, 7680, 4320, 0.0).quality_label().as_deref(), Some("8K"));
+        assert_eq!(video(Hdr::Sdr, 640, 480, 30.0).quality_label(), None);
     }
 }
