@@ -273,6 +273,8 @@ fn GridCell(item: MediaItem, size: u32, selecting: bool, selected: bool, on_clic
     let thumb = remember_thumbnail(item.clone(), size);
     let video = item.kind == MediaKind::Video;
     let id = item.id;
+    let _ = crate::moving::version();
+    let motion = crate::moving::is_motion(&item);
     let favorite = item.favorite;
     let duration = item.duration_ms;
     let days_left = (item.trashed && item.expires_ms > 0)
@@ -316,6 +318,14 @@ fn GridCell(item: MediaItem, size: u32, selecting: bool, selected: bool, on_clic
                     color = Color::White,
                     style = MaterialTheme::typography().label_small,
                     modifier = Modifier.align(Alignment::TopEnd).padding(4.dp()),
+                );
+            }
+            if motion {
+                VectorIcon(
+                    Icons::Filled::MotionPhotosOn(),
+                    None,
+                    tint = Color::White,
+                    modifier = Modifier.align(Alignment::TopEnd).padding(4.dp()).size(16.dp()),
                 );
             }
             if let Some(days) = days_left {

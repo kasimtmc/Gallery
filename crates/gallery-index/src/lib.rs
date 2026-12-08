@@ -11,6 +11,7 @@ pub mod airlink;
 pub mod exif;
 pub mod memories;
 pub mod model;
+pub mod motion;
 pub mod places;
 
 pub use grid::*;

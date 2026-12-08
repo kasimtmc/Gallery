@@ -125,6 +125,9 @@ pub fn Shell(library: Library, on_open: OnOpen) {
             });
             // the tab's title and counts, at the top of its grid (scrolling with it)
             let now = TABS[(tab.get().max(0) as usize).min(TABS.len() - 1)];
+            if now == Tab::Moving {
+                let _ = crate::moving::version();
+            }
             let header: Option<Rc<dyn Fn()>> = now.filter().map(|filter| {
                 let counts = library.items.iter().filter(|i| filter.keeps(i)).fold((0, 0), |(p, v), i| {
                     if i.kind == gallery_index::MediaKind::Video { (p, v + 1) } else { (p + 1, v) }

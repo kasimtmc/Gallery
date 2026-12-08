@@ -7,7 +7,7 @@ pub enum Filter {
     All,
     /// The photos that stand still.
     Photos,
-    /// GIFs and animated WebPs.
+    /// GIFs, animated WebPs and motion photos (these are among the photos too).
     Moving,
     Album(i64),
     Favorites,
@@ -24,7 +24,7 @@ impl Filter {
             _ if item.trashed => false,
             Filter::All => true,
             Filter::Photos => item.kind == MediaKind::Image && !crate::moving::is_moving(item),
-            Filter::Moving => crate::moving::is_moving(item),
+            Filter::Moving => crate::moving::is_moving(item) || crate::moving::is_motion(item),
             Filter::Album(bucket) => item.bucket_id == bucket,
             Filter::Favorites => item.favorite,
             Filter::Videos => item.kind == MediaKind::Video,

@@ -162,6 +162,15 @@ pub fn Viewer(
     };
     let back = request_close.clone();
     BackHandler(on_back = move || back());
+    // A motion photo's video playing over it: its id (none once another page shows, or the picture moves).
+    let moving = remember_keyed(opened, || mutable_state_of(None::<i64>));
+    let plays = moving.clone();
+    let quiet = flying.get() || progress > 0.0;
+    LaunchedEffect((settled, quiet), async move {
+        if plays.get().is_some() && (quiet || plays.get() != settled) {
+            plays.set(None);
+        }
+    });
     let mut window = Modifier
         .fill_max_size()
         .draw_behind({
@@ -221,6 +230,7 @@ pub fn Viewer(
             let (by_id, items, on_play) = (by_id.clone(), library.items.clone(), on_play.clone());
             let (cut, moved, faded, no_cell) = (cut.clone(), moved.clone(), faded.clone(), no_cell.clone());
             let zoomed_report = zoomed.clone();
+            let clip = moving.clone();
             let current_page = pager.current_page();
             HorizontalPager(
                 pager.clone(),
@@ -265,11 +275,22 @@ pub fn Viewer(
                             }
                         })
                     };
-                    match items[x].kind {
-                        // (keyed by its change time: a photo overwritten by the editor loads again)
-                        MediaKind::Image => key(&(items[x].id, items[x].modified_ms), || PhotoPage(items[x].clone(), leaving.clone(), toggle, on_zoom)),
-                        MediaKind::Video => VideoPage(items[x].clone(), flying.clone(), toggle, on_play.clone()),
-                    }
+                    // (in a box: a pager puts a page's own children side by side)
+                    let (item, clip, leaving, flying, on_play) = (items[x].clone(), clip.clone(), leaving.clone(), flying.clone(), on_play.clone());
+                    Box(
+                        modifier = Modifier.fill_max_size(),
+                        content = move || match item.kind {
+                            MediaKind::Image => {
+                                // (keyed by its change time: a photo overwritten by the editor loads again)
+                                key(&(item.id, item.modified_ms), || PhotoPage(item.clone(), leaving.clone(), toggle.clone(), on_zoom.clone()));
+                                if clip.get() == Some(id) {
+                                    let clip = clip.clone();
+                                    MotionClip(item.clone(), Rc::new(move || clip.set(None)));
+                                }
+                            }
+                            MediaKind::Video => VideoPage(item.clone(), flying.clone(), toggle.clone(), on_play.clone()),
+                        },
+                    );
                 },
             );
             // (the bars stay out of a drag down)
@@ -282,6 +303,11 @@ pub fn Viewer(
                 && !on_way
                 && let Some(item) = current.clone()
             {
+                let _ = crate::moving::version();
+                if crate::moving::is_motion(&item) && moving.get().is_none() {
+                    let (id, moving) = (item.id, moving.clone());
+                    MotionButton(Rc::new(move || moving.set(Some(id))));
+                }
                 let info = info.clone();
                 crate::ui::actions::ViewerBar(
                     item,
@@ -427,6 +453,68 @@ fn PhotoPage(item: MediaItem, leaving: MutableState<bool>, on_tap: Rc<dyn Fn()>,
             content = || Text(string_resource(Res::string::couldnt_open()), color = Color::White),
         );
     }
+}
+
+/// What plays a motion photo's video, at the top left under the viewer's bar.
+#[kompozable]
+fn MotionButton(on_click: Rc<dyn Fn()>) {
+    Box(
+        modifier = Modifier.window_insets_padding(WindowInsets::status_bars()).padding_sides(start = 12.dp(), top = 72.dp()),
+        content = move || {
+            let click = on_click.clone();
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(18.dp()))
+                    .background(Color::Black.copy(alpha = 0.55))
+                    .clickable(on_click = move || click())
+                    .padding_hv(12.dp(), 8.dp()),
+                vertical_alignment = Alignment::CenterVertically,
+                horizontal_arrangement = Arrangement::spaced_by(6.dp()),
+                content = || {
+                    VectorIcon(Icons::Filled::MotionPhotosOn(), None, tint = Color::White, modifier = Modifier.size(20.dp()));
+                    Text(string_resource(Res::string::play()), color = Color::White, style = MaterialTheme::typography().label_large);
+                },
+            );
+        },
+    );
+}
+
+/// A motion photo's video over it, once; a tap ends it.
+#[kompozable]
+fn MotionClip(item: MediaItem, on_end: Rc<dyn Fn()>) {
+    crate::player::own::use_own_engine();
+    let player = kompoz::media_player::remember_video_player_state();
+    let (opening, photo, end) = (player.clone(), item.clone(), on_end.clone());
+    LaunchedEffect(item.id, async move {
+        let ended = end.clone();
+        opening.set_on_playback_ended(Some(Rc::new(move || ended())));
+        match with_context_background(Dispatchers::IO, move || async move { crate::moving::video_of(&photo) }).await {
+            Some(file) => opening.open_uri(file.to_string_lossy().to_string()),
+            None => end(),
+        }
+    });
+    let (failed, gone) = (player.error().is_some(), on_end.clone());
+    LaunchedEffect(failed, async move {
+        if failed {
+            gone();
+        }
+    });
+    // (the clock runs a moment before its frames show)
+    let started = player.current_time() > 0.2;
+    Box(
+        modifier = Modifier.fill_max_size().background(Color::Black).clickable(on_click = move || on_end()),
+        content = move || {
+            kompoz::media_player::VideoPlayerSurface(
+                player.clone(),
+                modifier = Modifier.fill_max_size(),
+                surface_type = kompoz::media_player::VideoSurfaceType::NativeLayer, // (as the player's, for now)
+            );
+            // (the picture until then)
+            if !started {
+                Preview(item.clone());
+            }
+        },
+    );
 }
 
 #[kompozable]

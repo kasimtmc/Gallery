@@ -26,7 +26,9 @@ pub fn FilteredGrid(
 ) {
     let items = library.items.clone();
     let months = shows_months(columns.get());
-    let key = (Arc::as_ptr(&items) as *const u8 as usize, months, filter);
+    // (the moving pictures again as motion photos are found)
+    let found = if filter == Filter::Moving { crate::moving::version() } else { 0 };
+    let key = (Arc::as_ptr(&items) as *const u8 as usize, months, filter, found);
     let entries = remember_keyed(key, || {
         // (each photo's day by the local time on its own date: summer time counted)
         let offset = chrono::Local;

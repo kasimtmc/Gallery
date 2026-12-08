@@ -127,6 +127,9 @@ EditStack ──render()──▶ RgbaImage ──KompozR draws over it──▶
 - **Viewer:** one page per item; pinch and double-tap zoom; a drag down closes it (past a fifth of the height). A picture grows out of
   its cell in the grid and goes back into it on closing (`ui/flight.rs`); its thumbnail shows until the photo is decoded. If the
   library changes under it, it stays on the same item, or the next one, and closes when none is left.
+- **Motion photos:** a photo with a short video in its file (Google's, Samsung's and HEIC's ways,
+  `gallery-index/src/motion.rs`) is found in the background and kept in `motion.tsv`. It is in both the photos' and the
+  animated pictures' tabs; the viewer plays its video over it once.
 - **Albums:** favourites, videos and the trash on top, then folders (the camera's first), then pinned albums.
 - **Places:** each item's GPS (EXIF, a video's container) is named on the device from GeoNames' `cities5000`
   (`places.bin`, built by `scripts/build-places.py`) and kept in `places.tsv`. Android only shows GPS with
