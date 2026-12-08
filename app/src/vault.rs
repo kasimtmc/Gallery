@@ -1,6 +1,7 @@
 //! The hidden albums' area and its lock. The area is over the other screens (`ui/hidden.rs`); it opens after the
 //! user's own PIN or the phone's lock (fingerprint, face, PIN, pattern), and locks again as the app leaves the screen.
-//! The lock guards the area in Gallery only: the files stay where they are, not encrypted.
+//! The lock guards the area in Gallery only; the files stay where they are unless the user has them encrypted too
+//! (`safe.rs`).
 //!
 //! The PIN is kept as a salted, many times repeated SHA-256 in the app's own files (`lock.txt`) with the wrong tries,
 //! so closing the app doesn't give new ones.
@@ -13,6 +14,7 @@ use std::hash::{BuildHasher, Hasher};
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// How many digits a PIN has.
 pub const PIN_LENGTH: RangeInclusive<usize> = 4..=8;
@@ -53,6 +55,11 @@ pub fn area() -> Area {
 
 fn go(to: Area) {
     state().set(to);
+    match to {
+        Area::Open => crate::safe::opened(),
+        Area::Closed => crate::safe::closed(),
+        Area::Asking | Area::Locked => {}
+    }
     // no screenshots of it, no picture of it among the recent apps
     bridge().set_secure(to != Area::Closed);
     // AirLink's fling gets nothing from behind the lock
@@ -73,8 +80,26 @@ fn guarded() -> bool {
     matches!(guard(), Guard::Pin | Guard::Phone)
 }
 
+/// Whether the area was opened for its settings (else for the albums).
+static FOR_SETTINGS: AtomicBool = AtomicBool::new(false);
+
+pub fn for_settings() -> bool {
+    FOR_SETTINGS.load(Ordering::Relaxed)
+}
+
 /// The user goes to the hidden albums.
 pub fn enter() {
+    FOR_SETTINGS.store(false, Ordering::Relaxed);
+    ask_or_open();
+}
+
+/// The user goes to the hidden albums' settings.
+pub fn enter_settings() {
+    FOR_SETTINGS.store(true, Ordering::Relaxed);
+    ask_or_open();
+}
+
+fn ask_or_open() {
     go(if guarded() { Area::Asking } else { Area::Open });
 }
 
@@ -155,6 +180,11 @@ pub fn valid(pin: &str) -> bool {
 
 pub fn has_pin() -> bool {
     read(&file()).is_some()
+}
+
+/// The PIN forgotten (the recovery code was right): the area opens without one until a new one is made.
+pub fn forget_pin() {
+    let _ = std::fs::remove_file(file());
 }
 
 fn set_pin_in(file: &Path, pin: &str) -> bool {

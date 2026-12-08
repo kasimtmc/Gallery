@@ -70,6 +70,8 @@ const CAP_BYTES: u64 = 500 << 20;
 pub enum ThumbState {
     Pending,
     Ready(PathBuf),
+    /// An encrypted item's: in memory only.
+    Bytes(Arc<[u8]>),
     Failed,
 }
 
@@ -80,6 +82,9 @@ pub fn cache() -> &'static ThumbCache {
 
 /// On a worker: the thumbnail, made if it isn't yet.
 fn load(item: &MediaItem, size: u32) -> ThumbState {
+    if crate::safe::is_sealed(item) {
+        return crate::safe::thumb(item).map_or(ThumbState::Failed, |b| ThumbState::Bytes(b.into()));
+    }
     let c = cache();
     let key = thumb_key(item.id, item.modified_ms, size);
     if let Some(path) = c.ready(&key) {

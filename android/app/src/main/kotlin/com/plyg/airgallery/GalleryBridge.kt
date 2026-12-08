@@ -591,6 +591,148 @@ object GalleryBridge {
         }
     }
 
+    // ---- the hidden albums' encrypted files (app/src/safe.rs) ----
+
+    private const val VAULT_KEY = "gallery-vault"
+
+    /** Where they are kept: the app's own files, left out of backups. */
+    fun vaultDir(): ByteArray = File(activity.noBackupFilesDir, "vault").absolutePath.toByteArray()
+
+    fun freeSpace(): Long = activity.noBackupFilesDir.usableSpace
+
+    private fun vaultKey(make: Boolean): java.security.Key? {
+        val store = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        store.getKey(VAULT_KEY, null)?.let { return it }
+        if (!make) return null
+        val purposes = android.security.keystore.KeyProperties.PURPOSE_ENCRYPT or android.security.keystore.KeyProperties.PURPOSE_DECRYPT
+        return javax.crypto.KeyGenerator.getInstance("AES", "AndroidKeyStore").apply {
+            init(android.security.keystore.KeyGenParameterSpec.Builder(VAULT_KEY, purposes)
+                .setBlockModes("GCM").setEncryptionPaddings("NoPadding").setKeySize(256).build())
+        }.generateKey()
+    }
+
+    /** The master key sealed by a key that never leaves the phone's key store: its 12-byte IV, then the rest; empty if it failed. */
+    fun wrapKey(key: ByteArray): ByteArray = try {
+        val c = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+        c.init(javax.crypto.Cipher.ENCRYPT_MODE, vaultKey(true))
+        c.iv + c.doFinal(key)
+    } catch (e: Exception) {
+        android.util.Log.w("gallery", "the key couldn't be sealed", e)
+        ByteArray(0)
+    }
+
+    fun unwrapKey(sealed: ByteArray): ByteArray = try {
+        val c = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+        c.init(javax.crypto.Cipher.DECRYPT_MODE, vaultKey(false)!!, javax.crypto.spec.GCMParameterSpec(128, sealed, 0, 12))
+        c.doFinal(sealed, 12, sealed.size - 12)
+    } catch (e: Exception) {
+        android.util.Log.w("gallery", "the key couldn't be opened", e)
+        ByteArray(0)
+    }
+
+    /** The file as it is on the disk, its place too: a descriptor; -1 if it is gone for sure, -2 if that can't be told. */
+    fun openOriginal(id: Long, isVideo: Boolean, path: ByteArray): Int {
+        if (permissionState() != 2 || !hasLocation()) return -2
+        val uri = contentUri(id, isVideo)
+        try {
+            return activity.contentResolver.openFileDescriptor(MediaStore.setRequireOriginal(uri), "r")?.detachFd() ?: -2
+        } catch (e: java.io.FileNotFoundException) {
+            // looked for below
+        } catch (e: Exception) {
+            return -2
+        }
+        return try {
+            val all = Bundle().apply {
+                putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_INCLUDE)
+                putInt(MediaStore.QUERY_ARG_MATCH_PENDING, MediaStore.MATCH_INCLUDE)
+            }
+            val rows = activity.contentResolver.query(uri, arrayOf(MediaStore.MediaColumns._ID), all, null)?.use { it.count } ?: return -2
+            if (rows == 0 && !File(String(path)).exists()) -1 else -2
+        } catch (e: Exception) { -2 }
+    }
+
+    /** The system's question before the originals are deleted for good; its answer is request 107. */
+    fun askVaultDelete(rows: ByteArray) {
+        try {
+            confirm(MediaStore.createDeleteRequest(activity.contentResolver, uris(rows)), 107)
+        } catch (e: Exception) {
+            nativeRequestResult(107, false)
+        }
+    }
+
+    /**
+     * A new pending file for an item taken out, in its old folder, or in Pictures/Gallery if `toPictures` or if apps
+     * can't write to the old one: "descriptor\turi", empty if none could be made.
+     */
+    fun putBack(path: ByteArray, mime: ByteArray, isVideo: Boolean, toPictures: Boolean, taken: Long): ByteArray {
+        @Suppress("DEPRECATION") val root = android.os.Environment.getExternalStorageDirectory().path + "/"
+        val old = String(path)
+        val primary = MediaStore.VOLUME_EXTERNAL_PRIMARY
+        val media = if (isVideo) MediaStore.Video.Media.getContentUri(primary) else MediaStore.Images.Media.getContentUri(primary)
+        val places = ArrayList<Pair<Uri, String>>()
+        if (!toPictures && old.startsWith(root)) {
+            val folder = old.removePrefix(root).substringBeforeLast('/', "") + "/"
+            places.add(media to folder)
+            if (folder.startsWith("Download/")) places.add(MediaStore.Downloads.getContentUri(primary) to folder)
+        }
+        places.add(media to "Pictures/Gallery/")
+        val resolver = activity.contentResolver
+        for ((collection, folder) in places) {
+            var uri: Uri? = null
+            try {
+                uri = resolver.insert(collection, android.content.ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, old.substringAfterLast('/'))
+                    put(MediaStore.MediaColumns.MIME_TYPE, String(mime))
+                    put(MediaStore.MediaColumns.RELATIVE_PATH, folder)
+                    if (taken > 0) put(MediaStore.MediaColumns.DATE_TAKEN, taken)
+                    put(MediaStore.MediaColumns.IS_PENDING, 1)
+                }) ?: continue
+                val fd = resolver.openFileDescriptor(uri, "rw")!!.detachFd()
+                return "$fd\t$uri".toByteArray()
+            } catch (e: Exception) {
+                // (a folder of another app's, or not one for this kind of file: the next place)
+                try { uri?.let { resolver.delete(it, null, null) } } catch (e: Exception) { }
+            }
+        }
+        return ByteArray(0)
+    }
+
+    /** The file taken out is whole: others see it from now on (true if so); or (`keep` false) it is removed. */
+    fun putBackDone(place: ByteArray, keep: Boolean): Boolean {
+        val uri = Uri.parse(String(place))
+        return try {
+            if (keep) {
+                activity.contentResolver.update(uri,
+                    android.content.ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null) == 1
+            } else {
+                activity.contentResolver.delete(uri, null, null) == 1
+            }
+        } catch (e: Exception) { false }
+    }
+
+    private val streams by lazy {
+        Handler(android.os.HandlerThread("gallery-streams").apply { start() }.looper)
+    }
+
+    /** A descriptor whose reads the Rust side answers (an encrypted video, opened piece by piece): for the players. */
+    fun openStream(handle: Long, size: Long): Int = try {
+        val callback = object : android.os.ProxyFileDescriptorCallback() {
+            override fun onGetSize() = size
+            override fun onRead(offset: Long, wanted: Int, data: ByteArray): Int {
+                val read = nativeVaultRead(handle, offset, wanted) ?: throw android.system.ErrnoException("read", android.system.OsConstants.EIO)
+                read.copyInto(data)
+                return read.size
+            }
+            override fun onRelease() = nativeVaultClose(handle)
+        }
+        activity.getSystemService(android.os.storage.StorageManager::class.java)
+            .openProxyFileDescriptor(android.os.ParcelFileDescriptor.MODE_READ_ONLY, callback, streams).detachFd()
+    } catch (e: Exception) {
+        // (its reader stays: the system may still release it)
+        android.util.Log.w("gallery", "an encrypted video couldn't be opened", e)
+        -1
+    }
+
     // ---- AirLink (docs/airlink-contract.md) ----
 
     /** An item Gallery shows now: one of MediaStore's (its uri) or a file of Gallery's own (its path). */
@@ -843,4 +985,6 @@ object GalleryBridge {
     @JvmStatic private external fun nativeOpenFile(path: ByteArray, mime: ByteArray)
     @JvmStatic private external fun nativeOpenVideo(fd: Int, name: ByteArray)
     @JvmStatic private external fun nativeTransferChanged(id: ByteArray)
+    @JvmStatic private external fun nativeVaultRead(handle: Long, offset: Long, size: Int): ByteArray?
+    @JvmStatic private external fun nativeVaultClose(handle: Long)
 }

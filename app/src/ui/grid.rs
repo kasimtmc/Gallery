@@ -4,6 +4,7 @@
 use crate::thumbs::{ThumbState, remember_thumbnail};
 use crate::ui::labels::header_text;
 use gallery_index::{GridEntry, MediaItem, MediaKind, Selection, next_columns};
+use kompoz::coil::ImageData;
 use kompoz::prelude::*;
 use kompoz::ui::input::{PointerInputChange, PointerInputScope};
 use std::rc::Rc;
@@ -249,6 +250,7 @@ fn GridCell(item: MediaItem, size: u32, selecting: bool, selected: bool, on_clic
                     modifier = Modifier.fill_max_size(),
                     content_scale = ContentScale::Crop,
                 ),
+                ThumbState::Bytes(b) => AsyncImage(ImageData::Bytes(b), None, modifier = Modifier.fill_max_size(), content_scale = ContentScale::Crop),
                 ThumbState::Failed => Box(
                     modifier = Modifier.fill_max_size(),
                     content_alignment = Alignment::Center,

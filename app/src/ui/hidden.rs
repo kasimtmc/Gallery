@@ -3,9 +3,10 @@
 
 use crate::Res;
 use crate::platform::{ask_phone_lock, bridge};
+use crate::safe::{self, Why, Work};
 use crate::settings::{self, LockWith};
 use crate::state::Library;
-use crate::ui::albums::ListRow;
+use crate::ui::albums::{AlbumTile, ListRow};
 use crate::ui::filter::Filter;
 use crate::ui::photos::{FilteredGrid, OnOpen};
 use crate::ui::settings::{Heading, Item, Toggle};
@@ -17,32 +18,57 @@ use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq)]
 enum Page {
+    /// The hidden albums, as the albums' screen shows the others.
+    Albums,
+    /// Their settings.
     Main,
     Grid { filter: Filter, title: String },
     /// A PIN made; then the album is hidden (asked for by hiding the first one).
-    NewPin { then_hide: Option<i64> },
+    NewPin { then_hide: Option<i64>, then_encrypt: bool },
+    /// Encrypting turned on: what it means, the recovery code.
+    Encrypt,
+    /// The recovery code typed, for a key the phone lost.
+    Code,
 }
 
 /// `away`: the hidden albums' items; `all`: the whole library's (the albums to choose from).
 #[kompozable]
 pub fn HiddenArea(away: Library, all: Arc<[MediaItem]>, on_open: OnOpen) {
-    let page = remember(|| mutable_state_of(Page::Main));
+    let home = remember(|| if vault::for_settings() { Page::Main } else { Page::Albums });
+    let page = remember(|| mutable_state_of(home.clone()));
     let columns = remember(|| mutable_state_of(settings::get().columns));
     let to = page.clone();
-    let back: Rc<dyn Fn()> = Rc::new(move || if to.get() == Page::Main { vault::leave() } else { to.set(Page::Main) });
+    let back: Rc<dyn Fn()> = Rc::new(move || match to.get() {
+        now if now == home => vault::leave(),
+        Page::Main | Page::Grid { .. } => to.set(home.clone()),
+        _ => to.set(Page::Main),
+    });
     let b = back.clone();
     BackHandler(on_back = move || b());
     let now = page.get();
     let title = match &now {
         Page::Grid { title, .. } => title.clone(),
         Page::NewPin { .. } => string_resource(Res::string::hidden_pin_new()),
-        Page::Main => string_resource(Res::string::settings_hidden()),
+        Page::Encrypt => string_resource(Res::string::safe_title()),
+        Page::Code => string_resource(Res::string::safe_code()),
+        Page::Albums => string_resource(Res::string::settings_hidden()),
+        Page::Main => string_resource(Res::string::hidden_settings()),
     };
+    let (gear, on_albums) = (page.clone(), now == Page::Albums);
     Scaffold(
         top_bar = move || {
-            let (title, back) = (title.clone(), back.clone());
+            let (title, back, gear) = (title.clone(), back.clone(), gear.clone());
             TopAppBar(
                 title = move || Text(title.clone()),
+                actions = move || {
+                    if on_albums {
+                        let gear = gear.clone();
+                        IconButton(
+                            on_click = move || gear.set(Page::Main),
+                            content = || VectorIcon(Icons::Filled::Settings(), Some(string_resource(Res::string::hidden_settings()))),
+                        );
+                    }
+                },
                 navigation_icon = move || {
                     let back = back.clone();
                     IconButton(
@@ -57,16 +83,31 @@ pub fn HiddenArea(away: Library, all: Arc<[MediaItem]>, on_open: OnOpen) {
             Box(
                 modifier = Modifier.padding_values(padding).fill_max_size(),
                 content = move || match now.clone() {
+                    Page::Albums => AlbumsPage(away.clone(), page.clone()),
                     Page::Main => MainPage(away.clone(), all.clone(), page.clone()),
                     Page::Grid { filter, .. } => FilteredGrid(away.clone(), filter, columns.clone(), on_open.clone()),
-                    Page::NewPin { then_hide } => {
-                        let page = page.clone();
+                    Page::NewPin { then_hide, then_encrypt } => {
+                        let (page, all) = (page.clone(), all.clone());
                         NewPin(Rc::new(move || {
-                            settings::change(|s| {
-                                s.lock_with = LockWith::Own;
-                                s.hidden.extend(then_hide);
-                            });
-                            page.set(Page::Main);
+                            settings::change(|s| s.lock_with = LockWith::Own);
+                            if let Some(bucket) = then_hide {
+                                hide_album(bucket, &all);
+                            }
+                            page.set(if then_encrypt { Page::Encrypt } else { Page::Main });
+                        }));
+                    }
+                    Page::Encrypt => {
+                        let page = page.clone();
+                        Encrypt(to_encrypt(&away.items), Rc::new(move || page.set(Page::Main)));
+                    }
+                    Page::Code => {
+                        let page = page.clone();
+                        EnterCode(Rc::new(move |code: &str| {
+                            let ok = safe::recover(code);
+                            if ok {
+                                page.set(if vault::for_settings() { Page::Main } else { Page::Albums });
+                            }
+                            ok
                         }));
                     }
                 },
@@ -75,6 +116,80 @@ pub fn HiddenArea(away: Library, all: Arc<[MediaItem]>, on_open: OnOpen) {
     );
 }
 
+/// The hidden albums as tiles, two a row, and their trash.
+#[kompozable]
+fn AlbumsPage(away: Library, page: MutableState<Page>) {
+    let items = away.items.clone();
+    let list: Rc<Vec<Album>> = remember_keyed(Arc::as_ptr(&items) as *const u8 as usize, || Rc::new(albums(&items)));
+    let trashed = items.iter().filter(|i| i.trashed).count();
+    let trash = string_resource(Res::string::trash());
+    let safe = safe::state();
+    LazyColumn(
+        modifier = Modifier.fill_max_size(),
+        content_padding = PaddingValues::new(0.dp(), 0.dp(), 0.dp(), 48.dp()),
+        content = move |this: &mut LazyListScope| {
+            this.item(content = || JobCard());
+            if safe.needs_code {
+                let page = page.clone();
+                this.item(content = move || CodeNeeded(page.clone()));
+            }
+            // (encrypted ones may still be on their way)
+            if list.is_empty() && trashed == 0 && !safe.on {
+                this.item(content = || Info(string_resource(Res::string::hidden_none())));
+            }
+            for pair in list.chunks(2) {
+                let pair: Vec<(MediaItem, Album)> = pair.iter().map(|a| (items[a.cover].clone(), a.clone())).collect();
+                let page = page.clone();
+                this.item(content = move || {
+                    let (pair, page) = (pair.clone(), page.clone());
+                    Row(
+                        modifier = Modifier.fill_max_width().padding_hv(16.dp(), 8.dp()),
+                        horizontal_arrangement = Arrangement::spaced_by(12.dp()),
+                        content = move || {
+                            for (cover, album) in pair.clone() {
+                                let page = page.clone();
+                                Box(
+                                    modifier = Modifier.weight(1.0),
+                                    content = move || {
+                                        let (page, title, filter) = (page.clone(), album.name.clone(), Filter::Album(album.bucket_id));
+                                        let open = Rc::new(move || page.set(Page::Grid { filter, title: title.clone() }));
+                                        AlbumTile(cover.clone(), album.name.clone(), album.count as i32, open);
+                                    },
+                                );
+                            }
+                            if pair.len() == 1 {
+                                Spacer(modifier = Modifier.weight(1.0));
+                            }
+                        },
+                    );
+                });
+            }
+            if trashed > 0 {
+                let (page, trash) = (page.clone(), trash.clone());
+                this.item(content = move || {
+                    let (page, title) = (page.clone(), trash.clone());
+                    let open = Rc::new(move || page.set(Page::Grid { filter: Filter::Trash, title: title.clone() }));
+                    Box(modifier = Modifier.padding_sides(top = 16.dp()), content = {
+                        let trash = trash.clone();
+                        move || ListRow(Icons::Filled::Delete(), trash.clone(), Some(trashed), open.clone())
+                    });
+                });
+            }
+        },
+    );
+}
+
+/// The recovery code is asked for.
+#[kompozable]
+fn CodeNeeded(page: MutableState<Page>) {
+    Item(
+        string_resource(Res::string::safe_code()),
+        string_resource(Res::string::safe_needs_code()),
+        Some(Rc::new(move || page.set(Page::Code))),
+    );
+}
+
+/// The area's settings: the lock, the files' encryption, which albums to hide.
 #[kompozable]
 fn MainPage(away: Library, all: Arc<[MediaItem]>, page: MutableState<Page>) {
     let s = settings::get();
@@ -82,52 +197,35 @@ fn MainPage(away: Library, all: Arc<[MediaItem]>, page: MutableState<Page>) {
     Column(
         modifier = Modifier.fill_max_size().vertical_scroll(&remember_scroll_state()).window_insets_padding(WindowInsets::navigation_bars()),
         content = move || {
-            // the hidden albums, opened from here, and their trash
-            let items = away.items.clone();
-            let list: Rc<Vec<Album>> = remember_keyed(Arc::as_ptr(&items) as *const u8 as usize, || Rc::new(albums(&items)));
-            let trashed = items.iter().filter(|i| i.trashed).count();
-            if list.is_empty() && trashed == 0 {
-                Info(string_resource(Res::string::hidden_none()));
-            }
-            let trash = string_resource(Res::string::trash());
-            let rows = list
-                .iter()
-                .map(|a| (Icons::Filled::PhotoAlbum(), a.name.clone(), a.count, Filter::Album(a.bucket_id)))
-                .chain((trashed > 0).then(|| (Icons::Filled::Delete(), trash, trashed, Filter::Trash)));
-            for (icon, title, count, filter) in rows {
-                let (page, name) = (page.clone(), title.clone());
-                Box(
-                    modifier = Modifier.padding_sides(top = 8.dp()),
-                    content = move || {
-                        let (page, name) = (page.clone(), name.clone());
-                        let open = Rc::new(move || page.set(Page::Grid { filter, title: name.clone() }));
-                        ListRow(icon.clone(), title.clone(), Some(count), open);
-                    },
-                );
-            }
+            JobCard();
             Heading(string_resource(Res::string::hidden_lock_heading()));
             LockSettings(guard, page.clone());
+            if safe::offered() {
+                FileSettings(guard, away.items.clone(), page.clone());
+            }
             Heading(string_resource(Res::string::hidden_choose()));
-            Info(string_resource(Res::string::settings_hidden_info()));
+            Info(string_resource(if safe::state().on { Res::string::settings_hidden_info_safe() } else { Res::string::settings_hidden_info() }));
             let list: Rc<Vec<Album>> = remember_keyed(Arc::as_ptr(&all) as *const u8 as usize, || Rc::new(albums(&all)));
             for album in list.iter() {
-                let (bucket, count, page) = (album.bucket_id, album.count as i32, page.clone());
+                let (bucket, count, page, all) = (album.bucket_id, album.count as i32, page.clone(), all.clone());
                 Toggle(
                     album.name.clone(),
                     plural_string_resource_formatted(Res::plurals::item_count(), count, &[&count]),
-                    s.hidden.contains(&bucket),
+                    s.hidden.contains(&bucket) || all.iter().any(|i| i.bucket_id == bucket && safe::is_sealed(i)),
                     Rc::new(move |hide| {
                         if hide && guard == Guard::Missing {
                             // (the lock is on: a password first)
-                            page.set(Page::NewPin { then_hide: Some(bucket) });
+                            page.set(Page::NewPin { then_hide: Some(bucket), then_encrypt: false });
                             return;
                         }
-                        settings::change(|s| {
-                            s.hidden.retain(|b| *b != bucket);
-                            if hide {
-                                s.hidden.push(bucket);
-                            }
-                        })
+                        if hide {
+                            hide_album(bucket, &all);
+                        } else if safe::state().items.iter().any(|i| i.bucket_id == bucket) {
+                            // (its files first go back to their folder)
+                            safe::unhide(bucket);
+                        } else {
+                            settings::change(|s| s.hidden.retain(|b| *b != bucket));
+                        }
                     }),
                 );
             }
@@ -186,7 +284,7 @@ fn LockSettings(guard: Guard, page: MutableState<Page>) {
         match with {
             _ if with == settings::get().lock_with => {}
             LockWith::Own if vault::has_pin() => settings::change(|s| s.lock_with = LockWith::Own),
-            LockWith::Own => to.set(Page::NewPin { then_hide: None }),
+            LockWith::Own => to.set(Page::NewPin { then_hide: None, then_encrypt: false }),
             LockWith::Phone if !bridge().phone_lock_ready() => tell.set(Some(none.clone())),
             // (tried once before it is relied on)
             LockWith::Phone => {
@@ -222,10 +320,241 @@ fn LockSettings(guard: Guard, page: MutableState<Page>) {
         let make = if vault::has_pin() { Res::string::hidden_pin_change() } else { Res::string::hidden_pin_create() };
         Item(
             string_resource(make),
-            string_resource(Res::string::hidden_own_info()),
-            Some(Rc::new(move || page.set(Page::NewPin { then_hide: None }))),
+            string_resource(if safe::state().on { Res::string::hidden_own_info_safe() } else { Res::string::hidden_own_info() }),
+            Some(Rc::new(move || page.set(Page::NewPin { then_hide: None, then_encrypt: false }))),
         );
     }
+}
+
+/// Hides an album; its files are encrypted too, if that is on.
+fn hide_album(bucket: i64, all: &[MediaItem]) {
+    settings::change(|s| {
+        if !s.hidden.contains(&bucket) {
+            s.hidden.push(bucket);
+        }
+    });
+    if safe::state().on {
+        safe::seal(all.iter().filter(|i| i.bucket_id == bucket).cloned().collect());
+    }
+}
+
+fn to_encrypt(items: &[MediaItem]) -> Vec<MediaItem> {
+    items.iter().filter(|i| safe::can_seal(i)).cloned().collect()
+}
+
+/// The job that runs, or how the last one ended.
+#[kompozable]
+fn JobCard() {
+    let s = safe::state();
+    if let Some(job) = s.job {
+        let (done, total) = (job.done as i32, job.total as i32);
+        let text = match job.work {
+            Work::Sealing => Res::string::safe_sealing(),
+            Work::TakingOut => Res::string::safe_taking_out(),
+            Work::Deleting => Res::string::safe_deleting(),
+        };
+        let part = done as f32 / total.max(1) as f32;
+        Column(
+            modifier = Modifier.fill_max_width().padding_hv(16.dp(), 8.dp()),
+            vertical_arrangement = Arrangement::spaced_by(8.dp()),
+            content = move || {
+                Text(string_resource_formatted(text.clone(), &[&done, &total]), style = MaterialTheme::typography().title_medium);
+                LinearProgressIndicator(progress = move || part, modifier = Modifier.fill_max_width());
+                if job.work != Work::Deleting {
+                    TextButton(on_click = safe::stop, content = || Text(string_resource(Res::string::safe_stop())));
+                }
+            },
+        );
+    } else if let Some(r) = s.report {
+        let (done, left) = (r.done as i32, r.left as i32);
+        let what = match r.work {
+            Work::Sealing => Res::string::safe_sealed(),
+            Work::TakingOut => Res::string::safe_took_out(),
+            Work::Deleting => Res::string::safe_deleted(),
+        };
+        let mut text = string_resource_formatted(what, &[&done]);
+        if left > 0 {
+            text = format!("{text} {}", string_resource_formatted(Res::string::safe_left(), &[&left]));
+        }
+        let why = r.why.map(|w| match w {
+            Why::NoSpace => Res::string::safe_no_space(),
+            Why::NeedsLocation => Res::string::safe_needs_location(),
+            Why::Declined => Res::string::safe_declined(),
+            Why::Stopped => Res::string::safe_stopped(),
+        });
+        if let Some(why) = why {
+            text = format!("{text} {}", string_resource(why));
+        }
+        Info(text);
+    }
+}
+
+/// The files encrypted too, or not; what isn't yet; the recovery code asked for if the phone lost the key.
+#[kompozable]
+fn FileSettings(guard: Guard, away: Arc<[MediaItem]>, page: MutableState<Page>) {
+    let s = safe::state();
+    let turning_off = remember(|| mutable_state_of(false));
+    let (off, to) = (turning_off.clone(), page.clone());
+    Toggle(
+        string_resource(Res::string::safe_title()),
+        string_resource(Res::string::safe_info()),
+        s.on,
+        Rc::new(move |on| match on {
+            _ if safe::state().job.is_some() => {}
+            false => off.set(true),
+            true if guard == Guard::Missing => to.set(Page::NewPin { then_hide: None, then_encrypt: true }),
+            true => to.set(Page::Encrypt),
+        }),
+    );
+    if turning_off.get() && vault::area() == vault::Area::Open {
+        let (a, b, c) = (turning_off.clone(), turning_off.clone(), turning_off.clone());
+        AlertDialog(
+            on_dismiss_request = move || a.set(false),
+            title = Some(Rc::new(|| Text(string_resource(Res::string::safe_off_title())))),
+            text = Some(Rc::new(|| Text(string_resource(Res::string::safe_off_body())))),
+            confirm_button = move || {
+                let b = b.clone();
+                TextButton(
+                    on_click = move || {
+                        b.set(false);
+                        safe::turn_off();
+                    },
+                    content = || Text(string_resource(Res::string::safe_off())),
+                );
+            },
+            dismiss_button = Some(Rc::new(move || {
+                let c = c.clone();
+                TextButton(on_click = move || c.set(false), content = || Text(string_resource(Res::string::cancel())));
+            })),
+        );
+    }
+    if !s.on {
+        return;
+    }
+    if s.needs_code {
+        CodeNeeded(page);
+        return;
+    }
+    if s.unreadable > 0 {
+        let n = s.unreadable as i32;
+        Text(
+            string_resource_formatted(Res::string::safe_unreadable(), &[&n]),
+            color = MaterialTheme::color_scheme().error,
+            modifier = Modifier.padding_hv(16.dp(), 8.dp()),
+        );
+    }
+    if s.job.is_some() {
+        return;
+    }
+    let open: Rc<Vec<MediaItem>> = Rc::new(to_encrypt(&away));
+    let others = away.iter().filter(|i| !safe::is_sealed(i) && !safe::can_seal(i)).count() as i32;
+    if !open.is_empty() {
+        let n = open.len() as i32;
+        Item(
+            string_resource_formatted(Res::string::safe_open_files(), &[&n]),
+            string_resource(Res::string::safe_open_files_info()),
+            Some(Rc::new(move || {
+                safe::seal(open.as_ref().clone());
+            })),
+        );
+    }
+    if others > 0 {
+        Info(string_resource_formatted(Res::string::safe_cannot(), &[&others]));
+    }
+}
+
+/// Before encrypting starts: what it means, and the recovery code, whose last group is typed to show it was kept.
+#[kompozable]
+fn Encrypt(files: Vec<MediaItem>, on_done: Rc<dyn Fn()>) {
+    let code = remember(|| gallery_vault::new_code().unwrap_or_default());
+    let typed = remember(|| mutable_state_of(String::new()));
+    let failed = remember(|| mutable_state_of(false));
+    let clipboard = LocalClipboardManager.current();
+    let files = Rc::new(files);
+    Column(
+        modifier = Modifier
+            .fill_max_size()
+            .vertical_scroll(&remember_scroll_state())
+            .window_insets_padding(WindowInsets::navigation_bars())
+            .padding(16.dp()),
+        vertical_arrangement = Arrangement::spaced_by(16.dp()),
+        content = move || {
+            Text(string_resource(Res::string::safe_on_body()));
+            Text(string_resource(Res::string::safe_on_warning()), color = MaterialTheme::color_scheme().error);
+            Text(string_resource(Res::string::safe_code()), style = MaterialTheme::typography().title_medium);
+            Text(string_resource(Res::string::safe_code_info()));
+            Text(code.clone(), style = MaterialTheme::typography().title_large);
+            let (copied, clipboard) = (code.clone(), clipboard.clone());
+            OutlinedButton(
+                on_click = move || clipboard.set_text(copied.as_str().into()),
+                content = || Text(string_resource(Res::string::safe_code_copy())),
+            );
+            let set = typed.clone();
+            StringOutlinedTextField(
+                typed.get(),
+                move |v: String| set.set(v),
+                modifier = Modifier.fill_max_width(),
+                label = Some(Rc::new(|| Text(string_resource(Res::string::safe_code_last()))) as Rc<dyn Fn()>),
+                single_line = true,
+            );
+            // (read as a whole code: the same letters may be typed several ways)
+            let last = code.len().saturating_sub(5);
+            let same = !code.is_empty()
+                && gallery_vault::normal_code(&format!("{}{}", &code[..last], typed.get())) == gallery_vault::normal_code(&code);
+            let (code, files, failed2, on_done) = (code.clone(), files.clone(), failed.clone(), on_done.clone());
+            Button(
+                on_click = move || {
+                    if safe::turn_on(&code) {
+                        safe::seal(files.as_ref().clone());
+                        on_done();
+                    } else {
+                        failed2.set(true);
+                    }
+                },
+                enabled = same,
+                modifier = Modifier.fill_max_width(),
+                content = || Text(string_resource(Res::string::safe_on())),
+            );
+            if failed.get() {
+                Text(string_resource(Res::string::safe_on_failed()), color = MaterialTheme::color_scheme().error);
+            }
+        },
+    );
+}
+
+/// The recovery code typed; `open` says whether it was right.
+#[kompozable]
+fn EnterCode(open: Rc<dyn Fn(&str) -> bool>) {
+    let typed = remember(|| mutable_state_of(String::new()));
+    let wrong = remember(|| mutable_state_of(false));
+    Column(
+        modifier = Modifier.fill_max_size().vertical_scroll(&remember_scroll_state()).padding(16.dp()),
+        vertical_arrangement = Arrangement::spaced_by(16.dp()),
+        content = move || {
+            Text(string_resource(Res::string::safe_code_enter()));
+            let (set, w) = (typed.clone(), wrong.clone());
+            StringOutlinedTextField(
+                typed.get(),
+                move |v: String| {
+                    w.set(false);
+                    set.set(v);
+                },
+                modifier = Modifier.fill_max_width(),
+                label = Some(Rc::new(|| Text(string_resource(Res::string::safe_code()))) as Rc<dyn Fn()>),
+                single_line = true,
+            );
+            if wrong.get() {
+                Text(string_resource(Res::string::safe_code_wrong()), color = MaterialTheme::color_scheme().error);
+            }
+            let (code, wrong, open) = (typed.get(), wrong.clone(), open.clone());
+            Button(
+                enabled = gallery_vault::normal_code(&code).is_some(),
+                on_click = move || wrong.set(!open(&code)),
+                modifier = Modifier.fill_max_width(),
+                content = || Text(string_resource(Res::string::hidden_unlock())),
+            );
+        },
+    );
 }
 
 #[kompozable]
@@ -289,7 +618,31 @@ pub fn LockScreen(give_up: Rc<dyn Fn()>) {
             Box(
                 modifier = Modifier.padding_values(padding).fill_max_size(),
                 content_alignment = Alignment::Center,
-                content = || if settings::get().lock_with == LockWith::Phone { PhoneLock() } else { EnterPin() },
+                content = || {
+                    let forgot = remember(|| mutable_state_of(false));
+                    if settings::get().lock_with == LockWith::Phone {
+                        PhoneLock();
+                    } else if forgot.get() {
+                        // (the recovery code opens it, and the PIN is gone: a new one is asked for)
+                        EnterCode(Rc::new(|code: &str| {
+                            let ok = safe::is_code(code);
+                            if ok {
+                                vault::forget_pin();
+                                vault::unlocked();
+                            }
+                            ok
+                        }));
+                    } else {
+                        EnterPin();
+                        if safe::state().on {
+                            TextButton(
+                                on_click = move || forgot.set(true),
+                                modifier = Modifier.align(Alignment::BottomCenter).padding_sides(bottom = 24.dp()),
+                                content = || Text(string_resource(Res::string::safe_forgot())),
+                            );
+                        }
+                    }
+                },
             );
         },
     );

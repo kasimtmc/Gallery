@@ -4,6 +4,7 @@
 use super::{Bridge, Permission};
 use gallery_index::{MediaItem, MediaKind};
 use std::collections::hash_map::DefaultHasher;
+use std::fs::File;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
@@ -98,6 +99,49 @@ impl Bridge for Desktop {
     }
     fn send_to_computer(&self, _: &[MediaItem], _: Option<&str>) {}
     fn set_shown(&self, _: &[super::Shown]) {}
+    // (encrypting really deletes the originals: only in a folder named for development, never in ~/Pictures)
+    fn vault_dir(&self) -> Option<PathBuf> {
+        std::env::var_os("GALLERY_DIR").map(|_| self.data_dir().join("vault"))
+    }
+    fn wrap_key(&self, key: &[u8]) -> Option<Vec<u8>> {
+        Some(key.to_vec())
+    }
+    fn unwrap_key(&self, sealed: &[u8]) -> Option<Vec<u8>> {
+        Some(sealed.to_vec())
+    }
+    fn free_space(&self) -> u64 {
+        u64::MAX
+    }
+    fn original(&self, item: &MediaItem) -> super::Original {
+        match File::open(&item.path) {
+            Ok(f) => super::Original::There(f),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => super::Original::Gone,
+            Err(_) => super::Original::Unknown,
+        }
+    }
+    fn ask_delete(&self, items: &[MediaItem]) {
+        let ok = items.iter().all(|i| std::fs::remove_file(&i.path).is_ok());
+        super::request_result(super::REQUEST_VAULT_DELETE, ok);
+    }
+    fn put_back(&self, item: &MediaItem, to_pictures: bool) -> Option<(File, String)> {
+        let old = Path::new(&item.path);
+        let dir = if to_pictures { self.root.join("Gallery") } else { old.parent()?.to_path_buf() };
+        std::fs::create_dir_all(&dir).ok()?;
+        let path = dir.join(old.file_name()?);
+        let f = File::options().read(true).write(true).create_new(true).open(&path).ok()?;
+        Some((f, path.to_string_lossy().into()))
+    }
+    fn put_back_done(&self, place: &str, keep: bool) -> bool {
+        keep || std::fs::remove_file(place).is_ok()
+    }
+    fn stream(&self, reader: gallery_vault::Reader) -> Option<std::os::fd::OwnedFd> {
+        let path = self.vault_dir()?.join("playing.part");
+        let mut f = File::options().read(true).write(true).create(true).truncate(true).open(&path).ok()?;
+        std::fs::remove_file(&path).ok()?;
+        reader.copy_to(&mut f).ok()?;
+        std::io::Seek::rewind(&mut f).ok()?;
+        Some(f.into())
+    }
     fn airlink_transfer(&self, _: &str) -> Option<gallery_index::airlink::Transfer> {
         None
     }

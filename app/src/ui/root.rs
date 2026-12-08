@@ -113,17 +113,34 @@ pub fn Root() {
     let lib = library.get();
     // the library in two: the screens', and the hidden albums' area's (each with its own trash)
     let hidden = crate::settings::get().hidden;
+    let safe = crate::safe::state();
     let (shown, kept_away): (Arc<[gallery_index::MediaItem]>, Arc<[gallery_index::MediaItem]>) =
-        remember_keyed((Arc::as_ptr(&lib.items) as *const u8 as usize, hidden.clone()), || {
+        remember_keyed((Arc::as_ptr(&lib.items) as *const u8 as usize, hidden.clone(), safe.version), || {
             if hidden.is_empty() {
-                return (lib.items.clone(), Arc::from(Vec::new()));
+                return (lib.items.clone(), safe.items.clone());
             }
-            let (away, shown): (Vec<_>, Vec<_>) = lib.items.iter().cloned().partition(|i| hidden.contains(&i.bucket_id));
+            let (mut away, shown): (Vec<_>, Vec<_>) = lib.items.iter().cloned().partition(|i| hidden.contains(&i.bucket_id));
+            away.extend(safe.items.iter().cloned());
             (Arc::from(shown), Arc::from(away))
         });
+    // all of it, the encrypted ones too (while their area is open)
+    let whole: Arc<[gallery_index::MediaItem]> = remember_keyed((Arc::as_ptr(&lib.items) as *const u8 as usize, safe.version), || {
+        if safe.items.is_empty() { lib.items.clone() } else { lib.items.iter().chain(safe.items.iter()).cloned().collect() }
+    });
+    // files encrypted or put back: the library is read again
+    let safe_version = safe.version;
+    LaunchedEffect(safe_version, async move {
+        if safe_version > 0 {
+            platform::media_changed();
+        }
+    });
     let shown_lib = Library { items: shown.clone(), ..lib.clone() };
     // The hidden albums lock as the app leaves the screen.
-    LifecycleEventEffect(LifecycleEvent::OnStop, on_event = crate::vault::app_stopped);
+    LifecycleEventEffect(LifecycleEvent::OnStop, on_event = || {
+        crate::safe::set_in_front(false);
+        crate::vault::app_stopped();
+    });
+    LifecycleEventEffect(LifecycleEvent::OnResume, on_event = || crate::safe::set_in_front(true));
     let area = crate::vault::area();
     // Opens the viewer on a grid's items (its order: indices into `items`).
     let open_in = {
@@ -162,7 +179,8 @@ pub fn Root() {
                 if !lib.loaded {
                     return; // (nothing until the first read: no flash of "empty")
                 }
-                if lib.items.is_empty() {
+                // (nor all of it encrypted: the way to the hidden albums is in there)
+                if lib.items.is_empty() && !crate::safe::state().on {
                     // (all of it in the trash still shows the tabs: the trash is in Albums)
                     EmptyScreen();
                     return;
@@ -172,20 +190,23 @@ pub fn Root() {
             },
         );
         if matches!(area, Area::Open | Area::Locked) {
-            let (away, all, open) = (Library { items: kept_away.clone(), ..lib.clone() }, lib.items.clone(), open_hidden.clone());
+            let (away, all, open) = (Library { items: kept_away.clone(), ..lib.clone() }, whole.clone(), open_hidden.clone());
             Over(Rc::new(move || crate::ui::hidden::HiddenArea(away.clone(), all.clone(), open.clone())));
         }
         if let Some((ids, at)) = viewing.get() {
             let close = viewing.clone();
             let play = playing.clone();
             Viewer(
-                lib.clone(),
+                Library { items: whole.clone(), ..lib.clone() },
                 ids,
                 at,
                 Rc::new(move || close.set(None)),
                 Rc::new(move |item: gallery_index::MediaItem| {
                     let name = item.path.rsplit('/').next().unwrap_or_default().to_string();
-                    play.set(Some((item.path.clone(), name)));
+                    let source = if crate::safe::is_sealed(&item) { crate::safe::play(&item) } else { Some(item.path.clone()) };
+                    if let Some(source) = source {
+                        play.set(Some((source, name)));
+                    }
                 }),
                 {
                     let edit = editing.clone();

@@ -105,7 +105,7 @@ fn MainPage(page: MutableState<Page>) {
     Item(
         string_resource(Res::string::settings_hidden()),
         string_resource(Res::string::settings_hidden_row()),
-        Some(Rc::new(crate::vault::enter)),
+        Some(Rc::new(crate::vault::enter_settings)),
     );
     Heading(string_resource(Res::string::settings_ai()));
     Item(

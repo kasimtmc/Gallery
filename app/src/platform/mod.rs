@@ -5,7 +5,11 @@
 use gallery_index::MediaItem;
 use gallery_index::airlink::AirLinkStatus;
 use std::cell::RefCell;
+use std::fs::File;
+use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::sync::mpsc::{Sender, channel};
 
 #[cfg(target_os = "android")]
 mod android;
@@ -112,6 +116,53 @@ pub trait Bridge: Send + Sync {
     fn set_secure(&self, _secure: bool) {}
     /// The system's "use as" (wallpaper, contact photo…) for a photo.
     fn set_as(&self, _item: &MediaItem) {}
+
+    // ---- the hidden albums' encrypted files (`safe.rs`); the calls that read or write files are for workers ----
+
+    /// Where they are kept (the app's own, never backed up); none where encrypting isn't offered.
+    fn vault_dir(&self) -> Option<PathBuf> {
+        None
+    }
+    /// The master key sealed by the phone's own key store, and opened again.
+    fn wrap_key(&self, _key: &[u8]) -> Option<Vec<u8>> {
+        None
+    }
+    fn unwrap_key(&self, _sealed: &[u8]) -> Option<Vec<u8>> {
+        None
+    }
+    /// The bytes free where they are kept.
+    fn free_space(&self) -> u64 {
+        0
+    }
+    /// The item's file as it is on the disk (its GPS too).
+    fn original(&self, _item: &MediaItem) -> Original {
+        Original::Unknown
+    }
+    /// The system's confirmation to delete the items for good; its answer comes as request 107. Use [`ask_delete`].
+    fn ask_delete(&self, _items: &[MediaItem]) {
+        request_result(REQUEST_VAULT_DELETE, false);
+    }
+    /// A new file, not seen by others yet, for an item put back: in its old folder (or Pictures/Gallery, if
+    /// `to_pictures` or its folder can't be written). The file, and its place for [`Bridge::put_back_done`].
+    fn put_back(&self, _item: &MediaItem, _to_pictures: bool) -> Option<(File, String)> {
+        None
+    }
+    /// The file put back is whole: others see it now (true if so); or not (`keep` false): it is removed.
+    fn put_back_done(&self, _place: &str, _keep: bool) -> bool {
+        false
+    }
+    /// A descriptor that reads an encrypted video's content, opened piece by piece as it is read.
+    fn stream(&self, _reader: gallery_vault::Reader) -> Option<OwnedFd> {
+        None
+    }
+}
+
+/// What became of an encrypted item's original.
+pub enum Original {
+    There(File),
+    Gone,
+    /// It can't be told (no permission, the system didn't answer).
+    Unknown,
 }
 
 /// A line in the platform's log (Android: logcat, tag "gallery"; elsewhere stderr).
@@ -172,7 +223,9 @@ thread_local! {
 
 /// Tells AirLink what Gallery shows now (and keeps it: [`shown_now`]).
 pub fn set_shown(shown: &[Shown]) {
-    SHOWN.with(|s| *s.borrow_mut() = shown.to_vec());
+    // (an encrypted item has no file to send)
+    let shown = shown.iter().filter(|s| !matches!(s, Shown::Media(i) if crate::safe::is_sealed(i))).cloned().collect();
+    SHOWN.with(|s| *s.borrow_mut() = shown);
     tell_shown();
 }
 
@@ -259,6 +312,20 @@ pub const REQUEST_OVERWRITE: i32 = 104;
 /// The request code of the phone's lock ([`ask_phone_lock`]).
 pub const REQUEST_PHONE_LOCK: i32 = 106;
 
+/// The request code of deleting the originals of encrypted files ([`ask_delete`]).
+pub const REQUEST_VAULT_DELETE: i32 = 107;
+
+static DELETE_ANSWER: Mutex<Option<Sender<bool>>> = Mutex::new(None);
+
+/// On a worker: asks the system to delete the items for good, and waits for the answer however long it takes (while
+/// the question is open the originals may still go: nothing else may be decided about them).
+pub fn ask_delete(items: &[MediaItem]) -> bool {
+    let (tell, answer) = channel();
+    *DELETE_ANSWER.lock().unwrap() = Some(tell);
+    bridge().ask_delete(items);
+    answer.recv().unwrap_or(false)
+}
+
 /// Asks for the phone's lock (fingerprint, face, PIN, pattern); `f` is told whether it was given.
 pub fn ask_phone_lock(title: &str, f: impl FnOnce(bool) + 'static) {
     AFTER_PHONE_LOCK.with(|a| *a.borrow_mut() = Some(Box::new(f)));
@@ -297,6 +364,13 @@ pub fn set_on_request_result(f: Option<OnRequestResult>) {
 
 /// On the UI thread: the system's confirmation `code` was answered.
 pub fn request_result(code: i32, ok: bool) {
+    if code == REQUEST_VAULT_DELETE {
+        // (any thread; the library is read again by the job's end)
+        if let Some(tell) = DELETE_ANSWER.lock().unwrap().take() {
+            let _ = tell.send(ok);
+        }
+        return;
+    }
     if code == REQUEST_PHONE_LOCK {
         if let Some(f) = AFTER_PHONE_LOCK.with(|a| a.borrow_mut().take()) {
             f(ok);

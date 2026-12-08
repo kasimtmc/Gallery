@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 kompoz.workspace = true
 gallery-index = { path = "../crates/gallery-index" }
+gallery-vault = { path = "../crates/gallery-vault" }
 plyg-mpv = { path = "../crates/plyg-mpv" }
 gallery-edit = { path = "../crates/gallery-edit" }
 gallery-ai = { path = "../crates/gallery-ai" }

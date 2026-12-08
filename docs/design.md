@@ -148,10 +148,13 @@ An album hidden in the settings leaves the grids, the albums, the memories, the 
 `Root` splits the library in two, and the hidden part goes only to an area of its own (`ui/hidden.rs`), with its own
 trash. The viewer gets the whole library, so a photo another app opens still shows.
 
+A shield button beside More in Albums, there only when something is hidden, opens them as album tiles; which albums are
+hidden, the lock and the encryption are on a settings page.
+
 The area has a lock, on by default (`vault.rs`):
 - **The user's own PIN**, 4 to 8 digits, typed on the app's own pad. It is kept as a salted SHA-256 repeated 100 000
   times. After five wrong tries the pad waits 30 s, then twice as long each time, up to an hour; the count is written
-  before a try is looked at, so closing the app doesn't reset it. There is no way to recover a PIN: a reset through
+  before a try is looked at, so closing the app doesn't reset it. Without encrypted files there is no way to recover a PIN: a reset through
   the phone's lock would let in anyone who knows the phone's code.
 - **The phone's lock** (fingerprint, face, PIN, pattern), through Android's own `BiometricPrompt` in
   `GalleryBridge.kt`, until KompozR has one.
@@ -160,7 +163,22 @@ It locks again when the app leaves the screen. What was open stays under the loc
 While the area is open the window is `FLAG_SECURE`, and behind the lock AirLink's fling gets nothing. If the lock is on
 but there is nothing to ask for (no PIN yet, or the phone's lock was removed), the area opens and says so.
 
-It guards the area in Gallery, not the files: they aren't encrypted or moved, and other apps see them.
+The lock guards the area in Gallery, not the files. A second switch, off by default, encrypts the files too, so other
+apps no longer see them (`safe.rs`, `crates/gallery-vault`):
+- **The store.** One file per photo or video in the app's own `noBackupFilesDir`: ChaCha20-Poly1305 in 64 KiB pieces,
+  a key of its own from the master key, its thumbnail and MediaStore row inside. There is no index to lose.
+- **The keys.** A random master key, sealed twice: by an Android Keystore key, and by a 25-character recovery code
+  shown once. The code also replaces a forgotten PIN. The PIN itself encrypts nothing: four digits are too few.
+- **In.** The original is read with its GPS (`setRequireOriginal`), sealed, read back and compared by SHA-256; then
+  the system asks before it deletes the originals, up to 200 files or 4 GB at a time. A run cut off in between is
+  settled the next time the area opens: if the original is still there and the same, the copy goes.
+- **Out.** Written as a pending MediaStore file in its old folder (or Pictures/Gallery, if apps can't write there),
+  compared, published, and only then removed from the store.
+- **Viewing.** Photos are decoded from memory, videos played through a proxy file descriptor that decrypts as it is
+  read; nothing decrypted is written to disk. That leaves HEIC, AVIF and GIF unencrypted until KompozR decodes them from
+  memory. Editing, sharing and AirLink need the file taken out first.
+
+Uninstalling the app or clearing its data loses the encrypted files; the switch says so before it turns on.
 
 ## Video
 
@@ -325,13 +343,14 @@ on a photo is copied out of its pack, so removing a pack leaves edits as they ar
 - The photo editor with every tab above, the collage, full-size saving through KompozR.
 - AI tools and their downloads.
 - AirLink: fling and "send to computer", with progress.
-- Settings: theme and system colours; columns and memories; hidden albums with a lock; saving quality and what Save does; the
+- Settings: theme and system colours; columns and memories; hidden albums with a lock, their files encrypted if wanted; saving quality and what Save does; the
   player's engine, gestures and subtitles; the computer AirLink sends to. The app's own slider, centred tool cards, the app icon
   ([design/icon.svg](design/icon.svg)).
 
 **Waiting on KompozR**
 - The fix for green video frames drawn by KompozR on Adreno; then the player goes back to `Texture` and zoom returns.
 - An authentication prompt and a secure window, to replace the two calls in `GalleryBridge.kt`.
+- HEIC, AVIF and GIF decoded from memory, so hidden albums can encrypt those too.
 - A media probe (size, frame rate, dynamic range, tracks) to replace `MediaExtractor` for the video labels.
 - Video thumbnails and the editor's frames moving off mpv to KompozR's thumbnail loader.
 - KompozR's transformer, to replace Media3 Transformer and to do the video editor's next stages: text, aspect ratio

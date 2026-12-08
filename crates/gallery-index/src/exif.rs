@@ -21,8 +21,16 @@ pub struct ExifInfo {
 
 /// The photo's EXIF, or `None` if it has none (or can't be read).
 pub fn read_exif(path: &Path) -> Option<ExifInfo> {
-    let file = std::fs::File::open(path).ok()?;
-    let exif = Reader::new().read_from_container(&mut std::io::BufReader::new(file)).ok()?;
+    exif_of(&mut std::io::BufReader::new(std::fs::File::open(path).ok()?))
+}
+
+/// As [`read_exif`], of a file's bytes.
+pub fn read_exif_bytes(bytes: &[u8]) -> Option<ExifInfo> {
+    exif_of(&mut std::io::Cursor::new(bytes))
+}
+
+fn exif_of<R: std::io::BufRead + std::io::Seek>(file: &mut R) -> Option<ExifInfo> {
+    let exif = Reader::new().read_from_container(file).ok()?;
     let text = |tag: Tag| -> Option<String> {
         let f = exif.get_field(tag, In::PRIMARY)?;
         match &f.value {

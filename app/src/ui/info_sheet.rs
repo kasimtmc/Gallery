@@ -2,7 +2,7 @@
 //! coordinates: no map, which would need the network).
 
 use crate::Res;
-use gallery_index::{ExifInfo, MediaItem, read_exif};
+use gallery_index::{ExifInfo, MediaItem, MediaKind, read_exif, read_exif_bytes};
 use kompoz::prelude::*;
 use std::rc::Rc;
 
@@ -14,10 +14,17 @@ fn human_size(bytes: u64) -> String {
 #[kompozable]
 pub fn InfoSheet(item: MediaItem, on_dismiss: Rc<dyn Fn()>) {
     let exif = remember_keyed(item.id, || mutable_state_of(None::<ExifInfo>));
-    let path = item.path.clone();
+    let of = item.clone();
     LaunchedEffect(item.id, async {
-        let path = path.clone();
-        let read = with_context_background(Dispatchers::IO, move || async move { read_exif(std::path::Path::new(&path)) }).await;
+        let of = of.clone();
+        let read = with_context_background(Dispatchers::IO, move || async move {
+            match crate::safe::is_sealed(&of) {
+                true if of.kind == MediaKind::Image => read_exif_bytes(&crate::safe::content(&of)?),
+                true => None,
+                false => read_exif(std::path::Path::new(&of.path)),
+            }
+        })
+        .await;
         exif.set(read);
     });
     let when = chrono::DateTime::from_timestamp_millis(item.sort_time_ms())

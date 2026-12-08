@@ -13,6 +13,7 @@ pub mod pins;
 pub mod places;
 pub mod platform;
 pub mod player;
+pub mod safe;
 pub mod search;
 pub mod settings;
 pub mod state;

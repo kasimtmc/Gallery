@@ -7,6 +7,8 @@ use super::{Bridge, Permission};
 use gallery_index::{MediaItem, MediaKind, media_from_rows};
 use kompoz::platform::android::jni::{Env, Global, JNIEnv, JObject, MethodId, Vm, jclass, jvalue};
 use std::ffi::CStr;
+use std::fs::File;
+use std::os::fd::{FromRawFd, OwnedFd};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -80,6 +82,15 @@ impl Android {
 }
 
 impl Android {
+    /// A bridge method from bytes to bytes (none: an empty answer).
+    fn bytes_call(&self, name: &CStr, bytes: &[u8]) -> Option<Vec<u8>> {
+        self.call(name, c"([B)[B", |env, obj, m| {
+            let b = env.new_bytes(bytes)?;
+            env.bytes(env.call_object(obj, m, &[jvalue::from(b.object())])?.object())
+        })
+        .filter(|b| !b.is_empty())
+    }
+
     /// A bridge method taking the items' rows (and a flag, if `flag`).
     fn rows_call(&self, name: &CStr, signature: &CStr, items: &[MediaItem], flag: Option<bool>) {
         let rows = super::action_rows(items);
@@ -276,6 +287,81 @@ impl Bridge for Android {
         self.call(c"setSecure", c"(Z)V", |env, obj, m| env.call_void(obj, m, &[jvalue::from(secure)]).then_some(()));
     }
 
+    fn vault_dir(&self) -> Option<PathBuf> {
+        self.call(c"vaultDir", c"()[B", |env, obj, m| env.utf8(env.call_object(obj, m, &[])?.object())).map(PathBuf::from)
+    }
+
+    fn wrap_key(&self, key: &[u8]) -> Option<Vec<u8>> {
+        self.bytes_call(c"wrapKey", key)
+    }
+
+    fn unwrap_key(&self, sealed: &[u8]) -> Option<Vec<u8>> {
+        self.bytes_call(c"unwrapKey", sealed)
+    }
+
+    fn free_space(&self) -> u64 {
+        self.call(c"freeSpace", c"()J", |env, obj, m| env.call_long(obj, m, &[])).map_or(0, |n| n.max(0) as u64)
+    }
+
+    fn original(&self, item: &MediaItem) -> super::Original {
+        let fd = self.call(c"openOriginal", c"(JZ[B)I", |env, obj, m| {
+            let p = env.new_bytes(item.path.as_bytes())?;
+            env.call_int(obj, m, &[jvalue::from(item.id), jvalue::from(item.kind == MediaKind::Video), jvalue::from(p.object())])
+        });
+        match fd {
+            // SAFETY: a descriptor the Kotlin side detached for this call: ours alone.
+            Some(fd) if fd >= 0 => super::Original::There(unsafe { File::from_raw_fd(fd) }),
+            Some(-1) => super::Original::Gone,
+            _ => super::Original::Unknown,
+        }
+    }
+
+    fn ask_delete(&self, items: &[MediaItem]) {
+        let rows = super::action_rows(items);
+        let asked = self.call(c"askVaultDelete", c"([B)V", |env, obj, m| {
+            let bytes = env.new_bytes(rows.as_bytes())?;
+            env.call_void(obj, m, &[jvalue::from(bytes.object())]).then_some(())
+        });
+        if asked.is_none() {
+            super::request_result(super::REQUEST_VAULT_DELETE, false);
+        }
+    }
+
+    fn put_back(&self, item: &MediaItem, to_pictures: bool) -> Option<(File, String)> {
+        let text = self.call(c"putBack", c"([B[BZZJ)[B", |env, obj, m| {
+            let (p, t) = (env.new_bytes(item.path.as_bytes())?, env.new_bytes(item.mime.as_bytes())?);
+            let args = [
+                jvalue::from(p.object()),
+                jvalue::from(t.object()),
+                jvalue::from(item.kind == MediaKind::Video),
+                jvalue::from(to_pictures),
+                jvalue::from(item.taken_ms),
+            ];
+            env.utf8(env.call_object(obj, m, &args)?.object())
+        })?;
+        let (fd, place) = text.split_once('\t')?;
+        let fd: i32 = fd.parse().ok().filter(|fd| *fd >= 0)?;
+        // SAFETY: a descriptor the Kotlin side detached for this call: ours alone.
+        Some((unsafe { File::from_raw_fd(fd) }, place.to_string()))
+    }
+
+    fn put_back_done(&self, place: &str, keep: bool) -> bool {
+        self.call(c"putBackDone", c"([BZ)Z", |env, obj, m| {
+            let p = env.new_bytes(place.as_bytes())?;
+            Some(env.call_boolean(obj, m, &[jvalue::from(p.object()), jvalue::from(keep)]))
+        })
+        .unwrap_or(false)
+    }
+
+    fn stream(&self, reader: gallery_vault::Reader) -> Option<OwnedFd> {
+        let size = reader.size as i64;
+        // (the Kotlin side gives it back through nativeVaultClose as the last reader closes)
+        let handle = Box::into_raw(Box::new(reader)) as i64;
+        let fd = self.call(c"openStream", c"(JJ)I", |env, obj, m| env.call_int(obj, m, &[jvalue::from(handle), jvalue::from(size)]))?;
+        // SAFETY: a descriptor the Kotlin side detached for this call: ours alone.
+        (fd >= 0).then(|| unsafe { OwnedFd::from_raw_fd(fd) })
+    }
+
     fn set_as(&self, item: &MediaItem) {
         self.call(c"setAs", c"(J)V", |env, obj, m| env.call_void(obj, m, &[jvalue::from(item.id)]).then_some(()));
     }
@@ -360,6 +446,29 @@ pub extern "system" fn Java_com_plyg_airgallery_GalleryBridge_nativeOpenFile(
     let env = unsafe { Env::from_raw(env) };
     let (Some(path), Some(mime)) = (env.utf8(path), env.utf8(mime)) else { return };
     super::open_requested(super::OpenRequest::File { path: PathBuf::from(path), mime });
+}
+
+/// Bytes of an encrypted video at `offset`; null if they can't be read.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_plyg_airgallery_GalleryBridge_nativeVaultRead(
+    env: *mut JNIEnv,
+    _: jclass,
+    handle: i64,
+    offset: i64,
+    size: i32,
+) -> JObject {
+    // SAFETY: the env of this native call.
+    let env = unsafe { Env::from_raw(env) };
+    // SAFETY: `stream`'s reader, alive until nativeVaultClose; both come one after the other on one thread.
+    let reader = unsafe { &*(handle as *const gallery_vault::Reader) };
+    let read = reader.read_at(offset.max(0) as u64, size.max(0) as usize).ok();
+    read.and_then(|b| env.new_bytes(&b)).map_or(JObject::null(), |b| b.into_object())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_plyg_airgallery_GalleryBridge_nativeVaultClose(_: *mut JNIEnv, _: jclass, handle: i64) {
+    // SAFETY: `stream`'s reader, given back once.
+    drop(unsafe { Box::from_raw(handle as *mut gallery_vault::Reader) });
 }
 
 /// FFmpeg's Java VM, once (plyg-mpv: av_jni_set_java_vm).

@@ -11,7 +11,7 @@ use crate::ui::info_sheet::InfoSheet;
 use crate::ui::labels::full_date;
 use gallery_index::{MediaItem, MediaKind, viewer_index_after_removal};
 use kompoz::prelude::*;
-use kompoz::coil::StateListener;
+use kompoz::coil::{ImageData, StateListener};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -233,22 +233,39 @@ fn PhotoPage(item: MediaItem, on_tap: Rc<dyn Fn()>, on_zoom: Rc<dyn Fn(bool)>) {
     let failed = remember(|| mutable_state_of(false));
     let located = zoom.clone();
     let failed_set = failed.clone();
-    AsyncImage(
-        item.path.clone(),
-        None,
-        modifier = Modifier
-            .fill_max_size()
-            .zoomable(zoom.clone(), on_click = Some(Rc::new(move |_| on_tap()) as Rc<dyn Fn(Offset)>)),
-        content_scale = ContentScale::Inside,
-        on_success = Some(Rc::new(move |s: &AsyncImagePainterState| {
-            if let Some(p) = s.painter() {
-                located.set_content_location(
-                    ZoomableContentLocation.scaled_inside_and_center_aligned(Some(p.intrinsic_size())),
-                );
-            }
-        }) as StateListener),
-        on_error = Some(Rc::new(move |_: &AsyncImagePainterState| failed_set.set(true)) as StateListener),
-    );
+    // (an encrypted photo is opened in memory, on a worker)
+    let sealed = crate::safe::is_sealed(&item);
+    let bytes = remember(|| mutable_state_of(None::<Arc<[u8]>>));
+    let (read, to, trouble) = (item.clone(), bytes.clone(), failed.clone());
+    LaunchedEffect(item.id, async move {
+        if sealed {
+            let b = with_context_background(Dispatchers::IO, move || async move { crate::safe::content(&read) }).await;
+            trouble.set(b.is_none());
+            to.set(b.map(Arc::from));
+        }
+    });
+    let model = match bytes.get() {
+        Some(b) => Some(ImageData::Bytes(b)),
+        None => (!sealed).then(|| ImageData::from(item.path.clone())),
+    };
+    if let Some(model) = model {
+        AsyncImage(
+            model,
+            None,
+            modifier = Modifier
+                .fill_max_size()
+                .zoomable(zoom.clone(), on_click = Some(Rc::new(move |_| on_tap()) as Rc<dyn Fn(Offset)>)),
+            content_scale = ContentScale::Inside,
+            on_success = Some(Rc::new(move |s: &AsyncImagePainterState| {
+                if let Some(p) = s.painter() {
+                    located.set_content_location(
+                        ZoomableContentLocation.scaled_inside_and_center_aligned(Some(p.intrinsic_size())),
+                    );
+                }
+            }) as StateListener),
+            on_error = Some(Rc::new(move |_: &AsyncImagePainterState| failed_set.set(true)) as StateListener),
+        );
+    }
     if failed.get() {
         Box(
             modifier = Modifier.fill_max_size(),
@@ -276,9 +293,14 @@ fn VideoPage(item: MediaItem, on_tap: Rc<dyn Fn()>, on_play: Rc<dyn Fn(MediaItem
         modifier = Modifier.fill_max_size().clickable(on_click = move || on_tap()),
         content_alignment = Alignment::Center,
         content = move || {
-            if let ThumbState::Ready(path) = thumb.clone() {
+            let picture = match thumb.clone() {
+                ThumbState::Ready(path) => Some(ImageData::from(path.to_string_lossy().to_string())),
+                ThumbState::Bytes(b) => Some(ImageData::Bytes(b)),
+                ThumbState::Pending | ThumbState::Failed => None,
+            };
+            if let Some(picture) = picture {
                 AsyncImage(
-                    path.to_string_lossy().to_string(),
+                    picture,
                     None,
                     modifier = Modifier.fill_max_size(),
                     content_scale = ContentScale::Fit,

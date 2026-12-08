@@ -41,6 +41,8 @@ pub fn SelectionBar(
         }));
     }
     let items = Rc::new(items);
+    let deleting = remember(|| mutable_state_of(false));
+    DeleteSealed(items.clone(), deleting.clone(), on_done.clone());
     Surface(
         modifier = modifier.fill_max_width(),
         tonal_elevation = 3.dp(),
@@ -59,7 +61,14 @@ pub fn SelectionBar(
                         modifier = Modifier.weight(1.0),
                     );
                     let (a, b, c, d) = (items.clone(), items.clone(), items.clone(), on_done.clone());
-                    if in_trash {
+                    if items.iter().any(crate::safe::is_sealed) {
+                        let (d2, sealed) = (d.clone(), deleting.clone());
+                        Action(Icons::Filled::LockOpen(), string_resource(Res::string::safe_take_out()), Rc::new(move || if crate::safe::take_out(&a) { d2() }));
+                        // (not for a selection with other files in it: those would stay)
+                        if items.iter().all(crate::safe::is_sealed) {
+                            Action(Icons::Filled::DeleteForever(), string_resource(Res::string::delete_forever()), Rc::new(move || sealed.set(true)));
+                        }
+                    } else if in_trash {
                         let d2 = d.clone();
                         Action(Icons::Filled::Restore(), string_resource(Res::string::restore()), Rc::new(move || {
                             bridge().trash(&a, false);
@@ -111,6 +120,37 @@ pub fn SelectionBar(
     );
 }
 
+/// Asks before encrypted items are deleted: there is no trash for them, and the system doesn't ask.
+#[kompozable]
+fn DeleteSealed(items: Rc<Vec<MediaItem>>, asking: MutableState<bool>, on_done: Rc<dyn Fn()>) {
+    if !asking.get() || crate::vault::area() != crate::vault::Area::Open {
+        return;
+    }
+    let n = items.len() as i32;
+    let (a, b, c) = (asking.clone(), asking.clone(), asking.clone());
+    AlertDialog(
+        on_dismiss_request = move || a.set(false),
+        title = Some(Rc::new(move || Text(plural_string_resource_formatted(Res::plurals::safe_delete_title(), n, &[&n])))),
+        text = Some(Rc::new(|| Text(string_resource(Res::string::safe_delete_body())))),
+        confirm_button = move || {
+            let (b, items, on_done) = (b.clone(), items.clone(), on_done.clone());
+            TextButton(
+                on_click = move || {
+                    b.set(false);
+                    if crate::safe::delete(&items) {
+                        on_done();
+                    }
+                },
+                content = || Text(string_resource(Res::string::delete_forever())),
+            );
+        },
+        dismiss_button = Some(Rc::new(move || {
+            let c = c.clone();
+            TextButton(on_click = move || c.set(false), content = || Text(string_resource(Res::string::cancel())));
+        })),
+    );
+}
+
 /// The viewer's bar for the item on screen: share, edit, favorite, delete and more (details, AirLink, set as, open
 /// with); in the trash: restore, delete forever.
 #[kompozable]
@@ -124,6 +164,8 @@ pub fn ViewerBar(
     let one = Rc::new(vec![item.clone()]);
     let picking = remember(|| mutable_state_of(false));
     let menu = remember(|| mutable_state_of(false));
+    let deleting = remember(|| mutable_state_of(false));
+    DeleteSealed(one.clone(), deleting.clone(), Rc::new(|| {}));
     if picking.get()
         && let Some(status) = airlink.clone()
     {
@@ -139,6 +181,13 @@ pub fn ViewerBar(
         horizontal_arrangement = Arrangement::SpaceEvenly,
         content = move || {
             let (a, b, c) = (one.clone(), one.clone(), one.clone());
+            if crate::safe::is_sealed(&item) {
+                let (info, ask) = (on_info.clone(), deleting.clone());
+                Action(Icons::Filled::LockOpen(), string_resource(Res::string::safe_take_out()), Rc::new(move || { crate::safe::take_out(&a); }), tint = Color::White);
+                Action(Icons::Outlined::Info(), string_resource(Res::string::info()), Rc::new(move || info()), tint = Color::White);
+                Action(Icons::Filled::DeleteForever(), string_resource(Res::string::delete_forever()), Rc::new(move || ask.set(true)), tint = Color::White);
+                return;
+            }
             if item.trashed {
                 Action(Icons::Filled::Restore(), string_resource(Res::string::restore()), Rc::new(move || bridge().trash(&a, false)), tint = Color::White);
                 Action(Icons::Filled::DeleteForever(), string_resource(Res::string::delete_forever()), Rc::new(move || bridge().delete_forever(&b)), tint = Color::White);

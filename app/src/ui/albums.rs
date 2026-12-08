@@ -187,21 +187,30 @@ pub fn AlbumsScreen(library: Library, on_album: OnAlbum) {
                     );
                 });
             }
-            this.item(content = || SectionTitle(string_resource(Res::string::more())));
+            // (the way to the hidden albums, if there are any; nothing of them told, not even how many)
+            let hidden = !crate::settings::get().hidden.is_empty() || crate::safe::state().on;
+            this.item(content = move || {
+                Row(
+                    modifier = Modifier.fill_max_width().padding_sides(end = 16.dp()),
+                    vertical_alignment = Alignment::CenterVertically,
+                    content = move || {
+                        Box(modifier = Modifier.weight(1.0), content = || SectionTitle(string_resource(Res::string::more())));
+                        if hidden {
+                            // (level with the title, whose space above is larger than the one below)
+                            FilledTonalIconButton(
+                                on_click = crate::vault::enter,
+                                modifier = Modifier.padding_sides(top = 16.dp()),
+                                content = || VectorIcon(Icons::Filled::Shield(), Some(string_resource(Res::string::settings_hidden()))),
+                            );
+                        }
+                    },
+                );
+            });
             let (on, trash) = (on_album.clone(), trash.clone());
             this.item(content = move || {
                 let (on, t) = (on.clone(), trash.clone());
                 ListRow(Icons::Filled::Delete(), trash.clone(), Some(trashed), Rc::new(move || on(Filter::Trash, t.clone())));
             });
-            // (nothing of them told here, not even how many)
-            if !crate::settings::get().hidden.is_empty() {
-                this.item(content = || {
-                    Box(
-                        modifier = Modifier.padding_sides(top = 8.dp()),
-                        content = || ListRow(Icons::Filled::Lock(), string_resource(Res::string::settings_hidden()), None, Rc::new(crate::vault::enter)),
-                    );
-                });
-            }
         },
     );
 }
@@ -361,12 +370,12 @@ fn Cover(item: gallery_index::MediaItem, size: u32) {
             content_alignment = Alignment::Center,
             content = || VectorIcon(Icons::Filled::BrokenImage(), None, tint = MaterialTheme::color_scheme().on_surface_variant),
         ),
-        ThumbState::Pending => {}
+        ThumbState::Pending | ThumbState::Bytes(_) => {}
     }
 }
 
 #[kompozable]
-fn AlbumTile(cover: gallery_index::MediaItem, name: String, count: i32, on_click: Rc<dyn Fn()>, #[default(None)] on_long_click: Option<Rc<dyn Fn()>>) {
+pub(crate) fn AlbumTile(cover: gallery_index::MediaItem, name: String, count: i32, on_click: Rc<dyn Fn()>, #[default(None)] on_long_click: Option<Rc<dyn Fn()>>) {
     let thumb = remember_thumbnail(cover, 512);
     Column(
         modifier = Modifier.combined_clickable(on_long_click = on_long_click, on_click = move || on_click()),
@@ -389,6 +398,12 @@ fn AlbumTile(cover: gallery_index::MediaItem, name: String, count: i32, on_click
                         modifier = Modifier.fill_max_size(),
                         content_alignment = Alignment::Center,
                         content = || VectorIcon(Icons::Filled::BrokenImage(), None, tint = MaterialTheme::color_scheme().on_surface_variant),
+                    ),
+                    ThumbState::Bytes(b) => AsyncImage(
+                        kompoz::coil::ImageData::Bytes(b),
+                        None,
+                        modifier = Modifier.fill_max_size(),
+                        content_scale = ContentScale::Crop,
                     ),
                     ThumbState::Pending => {}
                 },
