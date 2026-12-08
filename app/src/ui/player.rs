@@ -2,7 +2,7 @@
 //! (the phone's decoders, drawn by KompozR); what it can't open, or whose sound it can't decode, plays on mpv (its
 //! own surface, under the UI) from where it was.
 //! A tap shows or hides the controls (they hide after 3 s of playing); double tap on the left or right seeks
-//! 10 s; two fingers zoom the picture (1× to 4×); a horizontal drag seeks; a vertical drag on the left changes the brightness, on the right the volume.
+//! (10 s, or as the settings say); two fingers zoom the picture (1× to 4×); a horizontal drag seeks; a vertical drag on the left changes the brightness, on the right the volume.
 //! Turned as the phone is held (its sensor, whatever the app's lock); full screen by its button (the system bars
 //! hidden); picture-in-picture
 //! by its button or by itself when the user leaves while it plays, with a play/pause action and no controls there.
@@ -18,6 +18,11 @@ use kompoz::ui::input::{PointerInputChange, PointerInputScope};
 use plyg_mpv::player::{SPEEDS, level_from_drag, seek_from_drag};
 use std::rc::Rc;
 
+/// How far a double tap and the buttons jump.
+fn seek_ms() -> i64 {
+    crate::settings::get().seek_step as i64 * 1000
+}
+
 /// What a drag on the picture does, decided by its first move.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Drag {
@@ -25,6 +30,8 @@ enum Drag {
     Seek { from_ms: i64, dx: f32 },
     Volume { from: f32, dy: f32 },
     Brightness { from: f32, dy: f32 },
+    /// A vertical drag while the settings have them off.
+    Ignored,
 }
 
 /// The brightness a first drag starts from while the system's is in use (the app can't read that one).
@@ -32,9 +39,9 @@ const BRIGHTNESS_START: f32 = 0.5;
 
 #[kompozable]
 pub fn PlayerScreen(source: String, title: String, on_close: Rc<dyn Fn()>) {
-    // mpv from the start for containers KompozR's engine doesn't read; else KompozR's, mpv if it can't (from where it
+    // mpv from the start for containers KompozR's engine doesn't read, or when the settings say so; else KompozR's, mpv if it can't (from where it
     // was: the position)
-    let on_mpv = remember_keyed(source.clone(), || mutable_state_of(mpv_only(&source).then_some(0i64)));
+    let on_mpv = remember_keyed(source.clone(), || mutable_state_of((mpv_only(&source) || crate::settings::get().always_mpv).then_some(0i64)));
     let close = on_close.clone();
     BackHandler(on_back = move || close());
     // AirLink's fling sends the video (a file; one another app gave as a descriptor can't be passed on).
@@ -62,7 +69,12 @@ pub fn PlayerScreen(source: String, title: String, on_close: Rc<dyn Fn()>) {
 fn KompozScreen(source: String, title: String, on_close: Rc<dyn Fn()>, on_mpv: MutableState<Option<i64>>) {
     use_own_engine();
     let state = kompoz::media_player::remember_video_player_state();
-    let engine: Rc<Kompoz> = remember_keyed(source.clone(), || Rc::new(Kompoz::new(state.clone())));
+    let engine: Rc<Kompoz> = remember_keyed(source.clone(), || {
+        let style = state.subtitle_text_style();
+        let size = style.font_size * (crate::settings::get().subtitle_size as f32 / 100.0);
+        state.set_subtitle_text_style(TextStyle { font_size: size, ..style });
+        Rc::new(Kompoz::new(state.clone()))
+    });
     let (opening, opened) = (state.clone(), source.clone());
     LaunchedEffect(source.clone(), async move {
         let source = opened;
@@ -76,6 +88,14 @@ fn KompozScreen(source: String, title: String, on_close: Rc<dyn Fn()>, on_mpv: M
     let now = engine.state();
     let failed = now.error.is_some();
     let silent = engine.sound_missing();
+    // the media's own subtitles off as it opens, when the settings say so (once its tracks are known)
+    let has_subtitles = now.tracks.subtitles.iter().any(|t| !t.external);
+    let quiet = engine.clone();
+    LaunchedEffect(has_subtitles, async move {
+        if has_subtitles && !crate::settings::get().subtitles {
+            quiet.set_subtitle(None);
+        }
+    });
     let (watch, to_mpv) = (engine.clone(), on_mpv.clone());
     LaunchedEffect((failed, silent), async move {
         if !failed && !silent {
@@ -124,6 +144,11 @@ fn dup_fd(fd: i32) -> Option<i32> {
 fn MpvScreen(source: String, title: String, on_close: Rc<dyn Fn()>, at: i64) {
     let player: Option<Rc<Player>> = remember_keyed(source.clone(), || match Player::new() {
         Ok(p) => {
+            let s = crate::settings::get();
+            p.set_subtitle_scale(s.subtitle_size as f32 / 100.0);
+            if !s.subtitles {
+                p.set_subtitle(None);
+            }
             p.open_at(&source, at);
             Some(Rc::new(p))
         }
@@ -217,7 +242,7 @@ fn PlayerView(source: String, title: String, on_close: Rc<dyn Fn()>, player: Rc<
             async move {
                 s.detect_tap_gestures()
                     .on_tap(move |_| c.set(!c.get()))
-                    .on_double_tap(move |at| p.seek_by(if at.x < w.get().0 / 2.0 { -10_000 } else { 10_000 }))
+                    .on_double_tap(move |at| p.seek_by(if at.x < w.get().0 / 2.0 { -seek_ms() } else { seek_ms() }))
                     .await
             }
         }
@@ -232,6 +257,7 @@ fn PlayerView(source: String, title: String, on_close: Rc<dyn Fn()>, player: Rc<
                 s.detect_drag_gestures(move |change: &PointerInputChange, delta: Offset| {
                     let d = match d1.get() {
                         Drag::None if delta.x.abs() > delta.y.abs() => Drag::Seek { from_ms: p2.state().position_ms, dx: delta.x },
+                        Drag::None if !crate::settings::get().swipes => Drag::Ignored,
                         Drag::None if change.position.x < w2.get().0 / 2.0 => {
                             Drag::Brightness { from: b1.get().unwrap_or(BRIGHTNESS_START), dy: delta.y }
                         }
@@ -239,6 +265,7 @@ fn PlayerView(source: String, title: String, on_close: Rc<dyn Fn()>, player: Rc<
                         Drag::Seek { from_ms, dx } => Drag::Seek { from_ms, dx: dx + delta.x },
                         Drag::Volume { from, dy } => Drag::Volume { from, dy: dy + delta.y },
                         Drag::Brightness { from, dy } => Drag::Brightness { from, dy: dy + delta.y },
+                        Drag::Ignored => Drag::Ignored,
                     };
                     match d {
                         Drag::Volume { from, dy } => {
@@ -308,7 +335,7 @@ fn PlayerView(source: String, title: String, on_close: Rc<dyn Fn()>, player: Rc<
                     let v = (brightness.get().unwrap_or(BRIGHTNESS_START) * 100.0).round() as i32;
                     CenterLabel(string_resource_formatted(Res::string::brightness(), &[&v]));
                 }
-                Drag::None => {}
+                Drag::None | Drag::Ignored => {}
             }
             if let Some(e) = state.error.clone() {
                 CenterLabel(string_resource_formatted(Res::string::video_error(), &[&e]));
@@ -369,7 +396,13 @@ fn Controls(
                     Text(title.clone(), color = Color::White, max_lines = 1, modifier = Modifier.weight(1.0));
                 },
             );
-            // middle: back 10 s, play/pause, forward 10 s
+            // middle: back, play/pause, forward
+            let step = crate::settings::get().seek_step as i32;
+            let (back_icon, forward_icon) = match step {
+                5 => (Icons::Filled::Replay5(), Icons::Filled::Forward5()),
+                30 => (Icons::Filled::Replay30(), Icons::Filled::Forward30()),
+                _ => (Icons::Filled::Replay10(), Icons::Filled::Forward10()),
+            };
             Row(
                 modifier = Modifier.fill_max_width().weight(1.0),
                 horizontal_arrangement = Arrangement::spaced_by_aligned(32.dp(), Alignment::CenterHorizontally),
@@ -377,9 +410,9 @@ fn Controls(
                 content = || {
                     let (a, b, c) = (player.clone(), player.clone(), player.clone());
                     IconButton(
-                        on_click = move || a.seek_by(-10_000),
+                        on_click = move || a.seek_by(-seek_ms()),
                         modifier = Modifier.size(56.dp()),
-                        content = || VectorIcon(Icons::Filled::Replay10(), Some(string_resource(Res::string::back_10())), tint = Color::White, modifier = Modifier.size(36.dp())),
+                        content = || VectorIcon(back_icon.clone(), Some(string_resource_formatted(Res::string::seek_back(), &[&step])), tint = Color::White, modifier = Modifier.size(36.dp())),
                     );
                     let paused = state.paused || state.ended;
                     FilledIconButton(
@@ -394,9 +427,9 @@ fn Controls(
                         },
                     );
                     IconButton(
-                        on_click = move || c.seek_by(10_000),
+                        on_click = move || c.seek_by(seek_ms()),
                         modifier = Modifier.size(56.dp()),
-                        content = || VectorIcon(Icons::Filled::Forward10(), Some(string_resource(Res::string::forward_10())), tint = Color::White, modifier = Modifier.size(36.dp())),
+                        content = || VectorIcon(forward_icon.clone(), Some(string_resource_formatted(Res::string::seek_forward(), &[&step])), tint = Color::White, modifier = Modifier.size(36.dp())),
                     );
                 },
             );

@@ -8,6 +8,7 @@ use crate::ui::player::PlayerScreen;
 use crate::ui::shell::Shell;
 use crate::ui::single_viewer::SingleViewer;
 use crate::ui::viewer::Viewer;
+use crate::vault::Area;
 use std::rc::Rc;
 use kompoz::prelude::*;
 use std::sync::Arc;
@@ -93,6 +94,7 @@ pub fn Root() {
         platform::set_on_open(move |request| {
             editing.set(None);
             crate::ui::collage::close();
+            crate::vault::leave();
             match request {
                 OpenRequest::Media(id) => {
                     playing.set(None);
@@ -109,6 +111,32 @@ pub fn Root() {
     });
     BackHandler(enabled = opened_file.get().is_some(), on_back = || opened_file.set(None));
     let lib = library.get();
+    // the library in two: the screens', and the hidden albums' area's (each with its own trash)
+    let hidden = crate::settings::get().hidden;
+    let (shown, kept_away): (Arc<[gallery_index::MediaItem]>, Arc<[gallery_index::MediaItem]>) =
+        remember_keyed((Arc::as_ptr(&lib.items) as *const u8 as usize, hidden.clone()), || {
+            if hidden.is_empty() {
+                return (lib.items.clone(), Arc::from(Vec::new()));
+            }
+            let (away, shown): (Vec<_>, Vec<_>) = lib.items.iter().cloned().partition(|i| hidden.contains(&i.bucket_id));
+            (Arc::from(shown), Arc::from(away))
+        });
+    let shown_lib = Library { items: shown.clone(), ..lib.clone() };
+    // The hidden albums lock as the app leaves the screen.
+    LifecycleEventEffect(LifecycleEvent::OnStop, on_event = crate::vault::app_stopped);
+    let area = crate::vault::area();
+    // Opens the viewer on a grid's items (its order: indices into `items`).
+    let open_in = {
+        let viewing = viewing.clone();
+        move |items: Arc<[gallery_index::MediaItem]>| -> crate::ui::photos::OnOpen {
+            let viewing = viewing.clone();
+            Rc::new(move |order: Rc<[usize]>, at: usize| {
+                let ids: Arc<[i64]> = order.iter().map(|&i| items[i].id).collect();
+                viewing.set(Some((ids, at)));
+            })
+        }
+    };
+    let open_hidden = open_in(kept_away.clone());
     // a model downloaded or deleted: search's index starts (or stops) with it
     let models_version = crate::downloads::downloads().version;
     let index_items = lib.items.clone();
@@ -139,16 +167,14 @@ pub fn Root() {
                     EmptyScreen();
                     return;
                 }
-                let open: crate::ui::photos::OnOpen = {
-                    let (viewing, items) = (viewing.clone(), lib.items.clone());
-                    Rc::new(move |order: Rc<[usize]>, at: usize| {
-                        let ids: Arc<[i64]> = order.iter().map(|&i| items[i].id).collect();
-                        viewing.set(Some((ids, at)));
-                    })
-                };
-                Box(modifier = Modifier.weight(1.0), content = || Shell(lib.clone(), open.clone()));
+                let open = open_in(shown_lib.items.clone());
+                Box(modifier = Modifier.weight(1.0), content = || Shell(shown_lib.clone(), open.clone()));
             },
         );
+        if matches!(area, Area::Open | Area::Locked) {
+            let (away, all, open) = (Library { items: kept_away.clone(), ..lib.clone() }, lib.items.clone(), open_hidden.clone());
+            Over(Rc::new(move || crate::ui::hidden::HiddenArea(away.clone(), all.clone(), open.clone())));
+        }
         if let Some((ids, at)) = viewing.get() {
             let close = viewing.clone();
             let play = playing.clone();
@@ -193,12 +219,12 @@ pub fn Root() {
             }))));
         }));
     }
-    let all_items = library.get().items.clone();
     if let Some(item) = editing.get() {
         let close = editing.clone();
+        let shown = shown.clone();
         Over(Rc::new(move || {
             let close = close.clone();
-            let items = library.get().items.clone();
+            let items = shown.clone();
             let on_close: Rc<dyn Fn()> = Rc::new({
                 let close = close.clone();
                 move || close.set(None)
@@ -212,7 +238,7 @@ pub fn Root() {
         }));
     }
     if let Some(chosen) = crate::ui::collage::opened() {
-        let lib = all_items.clone();
+        let lib = shown.clone();
         Over(Rc::new(move || {
             let (chosen, lib) = (chosen.clone(), lib.clone());
             MaterialTheme(
@@ -224,6 +250,18 @@ pub fn Root() {
     // the AI models' screen, over everything (the editor's AI tab and search open it)
     if crate::ui::models::is_open() {
         Over(Rc::new(|| crate::ui::models::ModelsScreen()));
+    }
+    // the hidden albums' lock, over everything that was opened from them
+    if matches!(area, Area::Asking | Area::Locked) {
+        let (viewing, playing, editing) = (viewing.clone(), playing.clone(), editing.clone());
+        let give_up: Rc<dyn Fn()> = Rc::new(move || {
+            viewing.set(None);
+            playing.set(None);
+            editing.set(None);
+            crate::ui::collage::close();
+            crate::vault::leave();
+        });
+        Over(Rc::new(move || crate::ui::hidden::LockScreen(give_up.clone())));
     }
 }
 

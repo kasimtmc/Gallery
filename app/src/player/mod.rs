@@ -163,6 +163,11 @@ impl Player {
         let _ = self.mpv.set_property("sid", &id.map_or("no".to_string(), |i| i.to_string()));
     }
 
+    /// The subtitles' size (1: mpv's own).
+    pub fn set_subtitle_scale(&self, scale: f32) {
+        let _ = self.mpv.set_property("sub-scale", &format!("{scale:.2}"));
+    }
+
     pub fn add_subtitle(&self, path: &str) {
         let _ = self.mpv.command(&["sub-add", path, "select"]);
     }

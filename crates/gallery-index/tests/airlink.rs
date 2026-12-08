@@ -42,6 +42,23 @@ fn none_online_still_lets_airlink_say_why() {
 }
 
 #[test]
+fn a_chosen_computer_is_sent_to_directly() {
+    let both = parse_status("1\t\t\na\tA\tlinux\t1\t1\nb\tB\twindows\t1\t1\n").unwrap();
+    assert_eq!(send_target_to(&both, Some("b")), SendTarget::Direct("b".into()));
+    assert_eq!(send_target_to(&both, None), SendTarget::Pick);
+    // no longer paired: as without a choice
+    assert_eq!(send_target_to(&both, Some("gone")), SendTarget::Pick);
+    let none = parse_status("1\t\t\na\tA\tlinux\t0\t1\nb\tB\twindows\t0\t1\n").unwrap();
+    assert_eq!(send_target_to(&none, Some("b")), SendTarget::Direct("b".into()));
+}
+
+#[test]
+fn a_chosen_computer_offline_asks_rather_than_sending_to_another() {
+    let s = parse_status(ROWS).unwrap();
+    assert_eq!(send_target_to(&s, Some("dev-b")), SendTarget::Pick);
+}
+
+#[test]
 fn no_paired_computers_hides_the_button() {
     let s = parse_status("1\t\t\n").unwrap();
     assert_eq!(send_target(&s), SendTarget::Hidden);

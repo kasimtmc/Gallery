@@ -12,9 +12,6 @@ use kompoz::graphics::{ExifOrientation, JpegOptions, exif_with_orientation, read
 use kompoz::prelude::*;
 use kompoz::ui::draw::{Canvas as DrawCanvas, DrawScope};
 
-/// JPEG quality of a saved edit.
-const QUALITY: i32 = 92;
-
 /// The longest side a layer's picture is read at for saving.
 pub const LAYER_SIDE: u32 = 3600;
 /// Reads the layers' pictures for saving (in the background, before [`draw_over`]).
@@ -54,16 +51,16 @@ pub fn draw_over(img: &RgbaImage, wm: Option<&Watermark>, layers: &[Layer], stro
     Some(bitmap)
 }
 
-/// Writes a drawn picture to `out`: a JPEG with `exif_from`'s EXIF (upright), or a PNG where it has see-through
+/// Writes a drawn picture to `out`: a JPEG of `quality` with `exif_from`'s EXIF (upright), or a PNG where it has see-through
 /// parts (a cut-out's).
-pub fn write(bitmap: &ImageBitmap, exif_from: &std::path::Path, out: &std::path::Path) -> bool {
+pub fn write(bitmap: &ImageBitmap, exif_from: &std::path::Path, out: &std::path::Path, quality: u8) -> bool {
     let pixels = bitmap.pixels();
     if pixels.as_chunks::<4>().0.iter().any(|p| p[3] < 255) {
         let Some(img) = RgbaImage::from_raw(bitmap.width() as u32, bitmap.height() as u32, pixels.as_ref().clone()) else { return false };
-        return gallery_edit::write_image(img, exif_from, out).is_ok();
+        return gallery_edit::write_image(img, exif_from, out, quality).is_ok();
     }
     let exif = std::fs::read(exif_from).ok().and_then(|b| read_exif(&b)).and_then(|e| exif_with_orientation(&e, ExifOrientation::NORMAL));
-    let Some(jpeg) = bitmap.encode_jpeg(&JpegOptions::new(QUALITY).with_exif(exif)) else {
+    let Some(jpeg) = bitmap.encode_jpeg(&JpegOptions::new(quality as i32).with_exif(exif)) else {
         log("saving: the JPEG couldn't be made");
         return false;
     };

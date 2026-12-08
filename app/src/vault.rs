@@ -1,0 +1,248 @@
+//! The hidden albums' area and its lock. The area is over the other screens (`ui/hidden.rs`); it opens after the
+//! user's own PIN or the phone's lock (fingerprint, face, PIN, pattern), and locks again as the app leaves the screen.
+//! The lock guards the area in Gallery only: the files stay where they are, not encrypted.
+//!
+//! The PIN is kept as a salted, many times repeated SHA-256 in the app's own files (`lock.txt`) with the wrong tries,
+//! so closing the app doesn't give new ones.
+
+use crate::platform::{self, bridge};
+use crate::settings::{self, LockWith};
+use kompoz::prelude::*;
+use sha2::{Digest, Sha256};
+use std::hash::{BuildHasher, Hasher};
+use std::ops::RangeInclusive;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+/// How many digits a PIN has.
+pub const PIN_LENGTH: RangeInclusive<usize> = 4..=8;
+/// Wrong tries in a row before waiting.
+const FREE_TRIES: u32 = 5;
+const ROUNDS: u32 = 100_000;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Area {
+    Closed,
+    /// Asked to open: only the lock shows, the area isn't there yet.
+    Asking,
+    Open,
+    /// Open, then the app was left: the lock over it, what was being done still there.
+    Locked,
+}
+
+/// What opens the area.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Guard {
+    /// The user turned the lock off.
+    Off,
+    /// The lock is on but there is nothing to ask for yet: no PIN made, or the phone has no lock any more.
+    Missing,
+    Pin,
+    Phone,
+}
+
+fn state() -> &'static MutableState<Area> {
+    static STATE: OnceLock<MutableState<Area>> = OnceLock::new();
+    STATE.get_or_init(|| mutable_state_of(Area::Closed))
+}
+
+/// The area now (a state: the UI follows it).
+pub fn area() -> Area {
+    state().get()
+}
+
+fn go(to: Area) {
+    state().set(to);
+    // no screenshots of it, no picture of it among the recent apps
+    bridge().set_secure(to != Area::Closed);
+    // AirLink's fling gets nothing from behind the lock
+    platform::tell_shown();
+}
+
+pub fn guard() -> Guard {
+    let s = settings::get();
+    match s.lock_with {
+        _ if !s.lock => Guard::Off,
+        LockWith::Own if has_pin() => Guard::Pin,
+        LockWith::Phone if bridge().phone_lock_ready() => Guard::Phone,
+        _ => Guard::Missing,
+    }
+}
+
+fn guarded() -> bool {
+    matches!(guard(), Guard::Pin | Guard::Phone)
+}
+
+/// The user goes to the hidden albums.
+pub fn enter() {
+    go(if guarded() { Area::Asking } else { Area::Open });
+}
+
+pub fn unlocked() {
+    if area() != Area::Closed {
+        go(Area::Open);
+    }
+}
+
+pub fn leave() {
+    if area() != Area::Closed {
+        go(Area::Closed);
+    }
+}
+
+/// The app left the screen.
+pub fn app_stopped() {
+    if area() == Area::Open && guarded() {
+        go(Area::Locked);
+    }
+}
+
+// ---- the PIN ----
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Kept {
+    salt: String,
+    hash: String,
+    /// Wrong tries in a row.
+    wrong: u32,
+    /// No try before this time (ms since 1970).
+    until: i64,
+}
+
+impl Kept {
+    fn parse(text: &str) -> Option<Kept> {
+        let mut f = text.split_whitespace();
+        Some(Kept { salt: f.next()?.into(), hash: f.next()?.into(), wrong: f.next()?.parse().ok()?, until: f.next()?.parse().ok()? })
+    }
+
+    fn write(&self, file: &Path) -> bool {
+        let tmp = file.with_extension("part");
+        file.parent().is_some_and(|d| std::fs::create_dir_all(d).is_ok())
+            && std::fs::write(&tmp, format!("{} {} {} {}\n", self.salt, self.hash, self.wrong, self.until)).is_ok()
+            && std::fs::rename(&tmp, file).is_ok()
+    }
+}
+
+fn file() -> PathBuf {
+    bridge().data_dir().join("lock.txt")
+}
+
+fn read(file: &Path) -> Option<Kept> {
+    Kept::parse(&std::fs::read_to_string(file).ok()?)
+}
+
+fn hash(salt: &str, pin: &str) -> String {
+    let mut h = Sha256::digest(format!("{salt}:{pin}"));
+    for _ in 0..ROUNDS {
+        h = Sha256::new().chain_update(h).chain_update(salt).finalize();
+    }
+    h.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn new_salt() -> String {
+    // (std's hashers are seeded by the system's random numbers; a salt only has to differ)
+    (0..2).map(|_| format!("{:016x}", std::collections::hash_map::RandomState::new().build_hasher().finish())).collect()
+}
+
+/// How long to wait after `wrong` wrong tries in a row: nothing for the first ones, then 30 s, doubling up to an hour.
+fn wait_ms(wrong: u32) -> i64 {
+    if wrong < FREE_TRIES { 0 } else { (30_000i64 << (wrong - FREE_TRIES).min(7)).min(3_600_000) }
+}
+
+pub fn valid(pin: &str) -> bool {
+    PIN_LENGTH.contains(&pin.len()) && pin.bytes().all(|b| b.is_ascii_digit())
+}
+
+pub fn has_pin() -> bool {
+    read(&file()).is_some()
+}
+
+fn set_pin_in(file: &Path, pin: &str) -> bool {
+    let salt = new_salt();
+    valid(pin) && Kept { hash: hash(&salt, pin), salt, wrong: 0, until: 0 }.write(file)
+}
+
+/// Keeps a new PIN; false if it couldn't be written.
+pub fn set_pin(pin: &str) -> bool {
+    set_pin_in(&file(), pin)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Try {
+    Right,
+    Wrong,
+    /// Too many wrong ones: not looked at.
+    Wait,
+}
+
+fn try_in(file: &Path, pin: &str, now: i64) -> Try {
+    let Some(k) = read(file) else { return Try::Wrong };
+    if now < k.until {
+        return Try::Wait;
+    }
+    // (counted before it is looked at: closing the app in between doesn't save the try)
+    let wrong = k.wrong.saturating_add(1);
+    if !(Kept { wrong, until: now + wait_ms(wrong), ..k.clone() }).write(file) {
+        return Try::Wrong;
+    }
+    if hash(&k.salt, pin) != k.hash {
+        return Try::Wrong;
+    }
+    Kept { wrong: 0, until: 0, ..k }.write(file);
+    Try::Right
+}
+
+fn now_ms() -> i64 {
+    chrono::Utc::now().timestamp_millis()
+}
+
+pub fn try_pin(pin: &str) -> Try {
+    try_in(&file(), pin, now_ms())
+}
+
+/// Seconds until the next try is taken.
+pub fn wait_seconds() -> i64 {
+    read(&file()).map_or(0, |k| (k.until - now_ms() + 999).max(0) / 1000)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("gallery-lock-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        d.join("lock.txt")
+    }
+
+    #[test]
+    fn pins_are_four_to_eight_digits() {
+        assert!(!valid("123") && valid("1234") && valid("12345678") && !valid("123456789") && !valid("12a4") && !valid("١٢٣٤"));
+    }
+
+    #[test]
+    fn the_right_pin_opens_and_the_file_does_not_hold_it() {
+        let f = temp("right");
+        assert!(!set_pin_in(&f, "12"));
+        assert!(set_pin_in(&f, "48151623"));
+        assert!(!std::fs::read_to_string(&f).unwrap().contains("48151623"));
+        assert_eq!(try_in(&f, "48151624", 0), Try::Wrong);
+        assert_eq!(try_in(&f, "48151623", 0), Try::Right);
+        assert_eq!(read(&f).unwrap().wrong, 0);
+    }
+
+    #[test]
+    fn wrong_tries_wait_longer_and_longer() {
+        let f = temp("wrong");
+        set_pin_in(&f, "1234");
+        for _ in 0..5 {
+            assert_eq!(try_in(&f, "0000", 1000), Try::Wrong);
+        }
+        // the right one isn't looked at either while waiting
+        assert_eq!(try_in(&f, "1234", 30_999), Try::Wait);
+        assert_eq!(try_in(&f, "0000", 31_000), Try::Wrong);
+        assert_eq!(try_in(&f, "1234", 90_999), Try::Wait);
+        assert_eq!(try_in(&f, "1234", 91_000), Try::Right);
+        assert_eq!((wait_ms(4), wait_ms(5), wait_ms(6), wait_ms(1000)), (0, 30_000, 60_000, 3_600_000));
+    }
+}

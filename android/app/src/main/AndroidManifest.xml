@@ -24,6 +24,9 @@
         android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="32" />
 
+    <!-- The phone's lock (fingerprint, face, PIN) for the hidden albums. -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+
     <!-- AirLink's API (docs/airlink-contract.md): declared here too, so it exists whichever of the two is installed
          first; signature-level, so only apps signed with the same key hold it. -->
     <permission

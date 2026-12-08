@@ -170,7 +170,9 @@ pub fn Viewer(
                     modifier = Modifier.align(Alignment::BottomCenter),
                 );
             }
+            // (a sheet would show over the hidden albums' lock)
             if info.get()
+                && crate::vault::area() != crate::vault::Area::Locked
                 && let Some(item) = current.clone()
             {
                 let info = info.clone();

@@ -16,6 +16,7 @@ pub mod tiles;
 
 use crate::Res;
 use crate::platform::{self, bridge};
+use crate::settings::SaveAs;
 use gallery_edit::{EditStack, History, export_image, load_oriented, render};
 use gallery_index::MediaItem;
 use ::image::RgbaImage;
@@ -189,6 +190,7 @@ pub fn Editor(item: MediaItem, items: Arc<[MediaItem]>, on_close: Rc<dyn Fn()>) 
             scope.launch(async move {
                 let src = PathBuf::from(&scope_item.path);
                 let tmp = temp_file(png);
+                let quality = crate::settings::get().quality;
                 let written = if stack.watermark.is_some() || !stack.layers.is_empty() || !stack.strokes.is_empty() {
                     let (wm, layers, strokes) = (stack.watermark.clone(), stack.layers.clone(), stack.strokes.clone());
                     // the edit rendered aside, the watermark drawn over it here (KompozR draws on this thread), then
@@ -203,7 +205,7 @@ pub fn Editor(item: MediaItem, items: Arc<[MediaItem]>, on_close: Rc<dyn Fn()>) 
                     match save::draw_over(&rendered, wm.as_ref(), &layers, &strokes, &wm_ctx) {
                         Some(bitmap) => with_context_background(Dispatchers::IO, {
                             let (tmp, src) = (tmp.clone(), src.clone());
-                            move || async move { save::write(&bitmap, &src, &tmp) }
+                            move || async move { save::write(&bitmap, &src, &tmp, quality) }
                         })
                         .await,
                         None => false,
@@ -211,7 +213,7 @@ pub fn Editor(item: MediaItem, items: Arc<[MediaItem]>, on_close: Rc<dyn Fn()>) 
                 } else {
                     with_context_background(Dispatchers::IO, {
                         let tmp = tmp.clone();
-                        move || async move { export_image(&base, &src, &stack, &tmp).is_ok() }
+                        move || async move { export_image(&base, &src, &stack, &tmp, quality).is_ok() }
                     })
                     .await
                 };
@@ -391,9 +393,14 @@ fn TopBar(history: MutableState<History>, on_close: Rc<dyn Fn()>, on_save: Rc<dy
             let m = menu.clone();
             let can_save = !busy && history.get().changed();
             Box(content = move || {
-                let m2 = m.clone();
+                // (asked each time, or as the settings say)
+                let (m2, s0) = (m.clone(), on_save.clone());
                 TextButton(
-                    on_click = move || m2.set(true),
+                    on_click = move || match crate::settings::get().save_as {
+                        SaveAs::Ask => m2.set(true),
+                        SaveAs::Copy => s0(false),
+                        SaveAs::Over => s0(true),
+                    },
                     enabled = can_save,
                     content = move || {
                         Text(

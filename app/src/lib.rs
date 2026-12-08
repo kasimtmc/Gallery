@@ -19,6 +19,7 @@ pub mod state;
 pub mod stickers;
 pub mod thumbs;
 pub mod ui;
+pub mod vault;
 pub mod watermark;
 
 use kompoz::prelude::*;

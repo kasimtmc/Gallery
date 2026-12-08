@@ -9,7 +9,7 @@ use std::path::Path;
 
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
 
-/// JPEG quality of a saved edit.
+/// JPEG quality of a saved edit, unless the user chose another.
 pub const QUALITY: u8 = 92;
 
 pub fn load_oriented(path: &Path) -> Result<RgbaImage, Error> {
@@ -56,7 +56,7 @@ pub fn read_orientation(path: &Path) -> Option<u16> {
 
 /// `src` edited by `stack`, full size, written to `out` as a JPEG.
 pub fn export(src: &Path, stack: &EditStack, out: &Path) -> Result<(), Error> {
-    export_image(&load_oriented(src)?, src, stack, out)
+    export_image(&load_oriented(src)?, src, stack, out, QUALITY)
 }
 
 /// A picture with see-through parts (a cut-out): saved as PNG, which keeps them.
@@ -64,15 +64,15 @@ pub fn has_clear_parts(img: &RgbaImage) -> bool {
     img.pixels().any(|p| p[3] < 255)
 }
 
-/// `img` (an edit's base: the photo, or what an AI tool made of it) edited by `stack`, written to `out`: a JPEG with
-/// `exif_from`'s EXIF, or a PNG if it has see-through parts (`out`'s extension is the caller's).
-pub fn export_image(img: &RgbaImage, exif_from: &Path, stack: &EditStack, out: &Path) -> Result<(), Error> {
-    write_image(render(img, stack, None), exif_from, out)
+/// `img` (an edit's base: the photo, or what an AI tool made of it) edited by `stack`, written to `out`: a JPEG of
+/// `quality` with `exif_from`'s EXIF, or a PNG if it has see-through parts (`out`'s extension is the caller's).
+pub fn export_image(img: &RgbaImage, exif_from: &Path, stack: &EditStack, out: &Path, quality: u8) -> Result<(), Error> {
+    write_image(render(img, stack, None), exif_from, out, quality)
 }
 
-/// A finished picture written to `out`: a JPEG with `exif_from`'s EXIF (its orientation 1), or a PNG if it has
+/// A finished picture written to `out`: a JPEG of `quality` with `exif_from`'s EXIF (its orientation 1), or a PNG if it has
 /// see-through parts.
-pub fn write_image(img: RgbaImage, exif_from: &Path, out: &Path) -> Result<(), Error> {
+pub fn write_image(img: RgbaImage, exif_from: &Path, out: &Path, quality: u8) -> Result<(), Error> {
     let tmp = out.with_extension("part");
     if has_clear_parts(&img) {
         img.save_with_format(&tmp, image::ImageFormat::Png)?;
@@ -82,7 +82,7 @@ pub fn write_image(img: RgbaImage, exif_from: &Path, out: &Path) -> Result<(), E
     let src = exif_from;
     let rgb = DynamicImage::ImageRgba8(img).into_rgb8();
     let mut encoded = Vec::new();
-    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut encoded, QUALITY).encode_image(&rgb)?;
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut encoded, quality).encode_image(&rgb)?;
     let mut jpeg = Jpeg::from_bytes(encoded.into())?;
     if let Some(exif) = exif_of(src) {
         let mut exif = exif.to_vec();

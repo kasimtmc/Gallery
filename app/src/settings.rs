@@ -1,5 +1,5 @@
-//! The app's settings: the theme (as the system's, light or dark) and whether it takes the system's colours; kept in
-//! the app's own files (`settings.txt`, one `name=value` a line), a state the UI follows.
+//! The app's settings: the look, the grid and what it leaves out, how edits are saved, the player, the computer AirLink
+//! sends to; kept in the app's own files (`settings.txt`, one `name=value` a line), a state the UI follows.
 
 use crate::platform::bridge;
 use kompoz::prelude::*;
@@ -13,28 +13,123 @@ pub enum Theme {
     Dark,
 }
 
+/// What the editor's "Save" does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SaveAs {
+    /// Asks each time.
+    Ask,
+    Copy,
+    /// Over the original (the system still asks).
+    Over,
+}
+
+/// What opens the hidden albums.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LockWith {
+    /// The user's own PIN (`vault.rs`).
+    Own,
+    /// The phone's lock: fingerprint, face, PIN, pattern.
+    Phone,
+}
+
+/// The JPEG qualities offered.
+pub const QUALITIES: [u8; 3] = [85, 92, 100];
+/// The seconds a double tap (and the player's buttons) can jump.
+pub const SEEK_STEPS: [u32; 3] = [5, 10, 30];
+/// The subtitles' sizes, in percent.
+pub const SUBTITLE_SIZES: [u32; 3] = [75, 100, 140];
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Settings {
     pub theme: Theme,
     /// The system's colours (made from the wallpaper), else the app's own.
     pub system_colors: bool,
+    /// The grids' columns as the app opens (a pinch changes them until it closes).
+    pub columns: u32,
+    /// Memories on the albums' screen.
+    pub memories: bool,
+    /// The albums (their folders' ids) shown in the hidden albums' area only.
+    pub hidden: Vec<i64>,
+    /// The hidden albums' area is locked.
+    pub lock: bool,
+    pub lock_with: LockWith,
+    /// JPEG quality of a saved edit or collage.
+    pub quality: u8,
+    pub save_as: SaveAs,
+    /// Every video on mpv, not only what KompozR's engine can't play.
+    pub always_mpv: bool,
+    /// How far a double tap and the player's buttons jump, in seconds.
+    pub seek_step: u32,
+    /// Vertical drags on the player change the brightness and the volume.
+    pub swipes: bool,
+    /// A video's subtitles shown as it opens.
+    pub subtitles: bool,
+    /// The subtitles' size in percent.
+    pub subtitle_size: u32,
+    /// The computer "Send to computer" goes to (AirLink's id), or none: the one online, a choice if several.
+    pub computer: Option<String>,
 }
 
 impl Default for Settings {
     fn default() -> Settings {
-        Settings { theme: Theme::Auto, system_colors: true }
+        Settings {
+            theme: Theme::Auto,
+            system_colors: true,
+            columns: 4,
+            memories: true,
+            hidden: Vec::new(),
+            lock: true,
+            lock_with: LockWith::Own,
+            quality: gallery_edit::QUALITY,
+            save_as: SaveAs::Ask,
+            always_mpv: false,
+            seek_step: 10,
+            swipes: true,
+            subtitles: true,
+            subtitle_size: 100,
+            computer: None,
+        }
     }
+}
+
+/// `v` as a number if it is one of `of`, else `or`.
+fn one_of<T: std::str::FromStr + PartialEq + Copy>(v: &str, of: &[T], or: T) -> T {
+    v.parse().ok().filter(|x| of.contains(x)).unwrap_or(or)
 }
 
 impl Settings {
     fn parse(text: &str) -> Settings {
         let mut s = Settings::default();
         for line in text.lines() {
-            match line.trim().split_once('=') {
-                Some(("theme", "light")) => s.theme = Theme::Light,
-                Some(("theme", "dark")) => s.theme = Theme::Dark,
-                Some(("theme", _)) => s.theme = Theme::Auto,
-                Some(("system_colors", v)) => s.system_colors = v != "0",
+            let Some((name, v)) = line.trim().split_once('=') else { continue };
+            match name {
+                "theme" => {
+                    s.theme = match v {
+                        "light" => Theme::Light,
+                        "dark" => Theme::Dark,
+                        _ => Theme::Auto,
+                    }
+                }
+                "system_colors" => s.system_colors = v != "0",
+                "columns" => s.columns = one_of(v, &gallery_index::COLUMN_STEPS, s.columns),
+                "memories" => s.memories = v != "0",
+                "hidden" => s.hidden = v.split(',').filter_map(|b| b.parse().ok()).collect(),
+                "lock" => s.lock = v != "0",
+                "lock_with" => s.lock_with = if v == "phone" { LockWith::Phone } else { LockWith::Own },
+                "quality" => s.quality = one_of(v, &QUALITIES, s.quality),
+                "save_as" => {
+                    s.save_as = match v {
+                        "copy" => SaveAs::Copy,
+                        "over" => SaveAs::Over,
+                        _ => SaveAs::Ask,
+                    }
+                }
+                "always_mpv" => s.always_mpv = v == "1",
+                "seek_step" => s.seek_step = one_of(v, &SEEK_STEPS, s.seek_step),
+                "swipes" => s.swipes = v != "0",
+                "subtitles" => s.subtitles = v != "0",
+                "subtitle_size" => s.subtitle_size = one_of(v, &SUBTITLE_SIZES, s.subtitle_size),
+                "computer" => s.computer = (!v.is_empty()).then(|| v.to_string()),
                 _ => {}
             }
         }
@@ -47,7 +142,32 @@ impl Settings {
             Theme::Light => "light",
             Theme::Dark => "dark",
         };
-        format!("theme={theme}\nsystem_colors={}\n", self.system_colors as u8)
+        let save_as = match self.save_as {
+            SaveAs::Ask => "ask",
+            SaveAs::Copy => "copy",
+            SaveAs::Over => "over",
+        };
+        let hidden: Vec<String> = self.hidden.iter().map(i64::to_string).collect();
+        [
+            ("theme", theme.to_string()),
+            ("system_colors", (self.system_colors as u8).to_string()),
+            ("columns", self.columns.to_string()),
+            ("memories", (self.memories as u8).to_string()),
+            ("hidden", hidden.join(",")),
+            ("lock", (self.lock as u8).to_string()),
+            ("lock_with", if self.lock_with == LockWith::Phone { "phone" } else { "own" }.to_string()),
+            ("quality", self.quality.to_string()),
+            ("save_as", save_as.to_string()),
+            ("always_mpv", (self.always_mpv as u8).to_string()),
+            ("seek_step", self.seek_step.to_string()),
+            ("swipes", (self.swipes as u8).to_string()),
+            ("subtitles", (self.subtitles as u8).to_string()),
+            ("subtitle_size", self.subtitle_size.to_string()),
+            ("computer", self.computer.clone().unwrap_or_default()),
+        ]
+        .iter()
+        .map(|(name, v)| format!("{name}={v}\n"))
+        .collect()
     }
 }
 
@@ -71,7 +191,9 @@ pub fn dark_scheme() -> ColorScheme {
 }
 
 /// Changes the settings, kept at once.
-pub fn set(s: Settings) {
+pub fn change(f: impl FnOnce(&mut Settings)) {
+    let mut s = get();
+    f(&mut s);
     let dir = bridge().data_dir();
     let _ = std::fs::create_dir_all(&dir);
     let _ = std::fs::write(dir.join("settings.txt"), s.text());
@@ -84,9 +206,31 @@ mod tests {
 
     #[test]
     fn kept_and_read_back() {
-        let s = Settings { theme: Theme::Dark, system_colors: false };
+        let s = Settings {
+            theme: Theme::Dark,
+            system_colors: false,
+            columns: 6,
+            memories: false,
+            hidden: vec![-12, 34],
+            lock: false,
+            lock_with: LockWith::Phone,
+            quality: 100,
+            save_as: SaveAs::Over,
+            always_mpv: true,
+            seek_step: 30,
+            swipes: false,
+            subtitles: false,
+            subtitle_size: 140,
+            computer: Some("dev-a".into()),
+        };
         assert_eq!(Settings::parse(&s.text()), s);
+        assert_eq!(Settings::parse(&Settings::default().text()), Settings::default());
         assert_eq!(Settings::parse(""), Settings::default());
-        assert_eq!(Settings::parse("theme=light\nunknown=1"), Settings { theme: Theme::Light, system_colors: true });
+    }
+
+    #[test]
+    fn older_files_and_bad_values_fall_back() {
+        assert_eq!(Settings::parse("theme=light\nunknown=1"), Settings { theme: Theme::Light, ..Settings::default() });
+        assert_eq!(Settings::parse("columns=0\nquality=300\nseek_step=x\nsubtitle_size=1\nhidden=\ncomputer="), Settings::default());
     }
 }

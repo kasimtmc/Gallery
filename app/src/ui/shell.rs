@@ -17,12 +17,24 @@ pub enum Screen {
     Settings,
 }
 
+/// The screens over `library` (the hidden albums not in it).
 #[kompozable]
 pub fn Shell(library: Library, on_open: OnOpen) {
     let tab = remember_saveable(|| mutable_state_of(0i32));
     let stack = remember(|| mutable_state_of(Vec::<Screen>::new()));
-    let photo_columns = remember_saveable(|| mutable_state_of(4u32));
-    let album_columns = remember_saveable(|| mutable_state_of(4u32));
+    // the grids' columns: the settings' until a pinch changes them, again the settings' when those change
+    let columns = crate::settings::get().columns;
+    let photo_columns = remember_saveable(|| mutable_state_of(columns));
+    let album_columns = remember_saveable(|| mutable_state_of(columns));
+    let applied = remember_saveable(|| mutable_state_of(columns));
+    let (photo_set, album_set) = (photo_columns.clone(), album_columns.clone());
+    LaunchedEffect(columns, async move {
+        if applied.get() != columns {
+            applied.set(columns);
+            photo_set.set(columns);
+            album_set.set(columns);
+        }
+    });
     BackHandler(enabled = !stack.get().is_empty(), on_back = || {
         let mut s = stack.get();
         s.pop();

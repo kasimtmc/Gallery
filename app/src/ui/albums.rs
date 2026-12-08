@@ -87,8 +87,10 @@ pub fn AlbumsScreen(library: Library, on_album: OnAlbum) {
     let trashed = items.iter().filter(|i| i.trashed).count();
     // the memories: this day in the years before, the trips (named as places come in)
     let today = chrono::Local::now().date_naive();
-    let memories: Rc<Vec<MemoryTile>> =
-        remember_keyed((Arc::as_ptr(&items) as *const u8 as usize, crate::places::version(), today), || Rc::new(memory_tiles(&items, today)));
+    let show = crate::settings::get().memories;
+    let memories: Rc<Vec<MemoryTile>> = remember_keyed((Arc::as_ptr(&items) as *const u8 as usize, crate::places::version(), today, show), || {
+        Rc::new(if show { memory_tiles(&items, today) } else { Vec::new() })
+    });
     LazyColumn(
         modifier = Modifier.fill_max_size(),
         content_padding = PaddingValues::new(0.dp(), 0.dp(), 0.dp(), 112.dp()),
@@ -189,8 +191,17 @@ pub fn AlbumsScreen(library: Library, on_album: OnAlbum) {
             let (on, trash) = (on_album.clone(), trash.clone());
             this.item(content = move || {
                 let (on, t) = (on.clone(), trash.clone());
-                ListRow(Icons::Filled::Delete(), trash.clone(), trashed, Rc::new(move || on(Filter::Trash, t.clone())));
+                ListRow(Icons::Filled::Delete(), trash.clone(), Some(trashed), Rc::new(move || on(Filter::Trash, t.clone())));
             });
+            // (nothing of them told here, not even how many)
+            if !crate::settings::get().hidden.is_empty() {
+                this.item(content = || {
+                    Box(
+                        modifier = Modifier.padding_sides(top = 8.dp()),
+                        content = || ListRow(Icons::Filled::Lock(), string_resource(Res::string::settings_hidden()), None, Rc::new(crate::vault::enter)),
+                    );
+                });
+            }
         },
     );
 }
@@ -315,9 +326,9 @@ fn ShortcutCard(card: Card, on_album: OnAlbum) {
     );
 }
 
-/// A row of the "more" list: icon, name, count, a chevron.
+/// A row of the "more" list: icon, name, count (if told), a chevron.
 #[kompozable]
-fn ListRow(icon: ImageVector, label: String, count: usize, on_click: Rc<dyn Fn()>) {
+pub(crate) fn ListRow(icon: ImageVector, label: String, count: Option<usize>, on_click: Rc<dyn Fn()>) {
     let colors = MaterialTheme::color_scheme();
     Row(
         modifier = Modifier
@@ -331,7 +342,9 @@ fn ListRow(icon: ImageVector, label: String, count: usize, on_click: Rc<dyn Fn()
         content = move || {
             VectorIcon(icon.clone(), None, modifier = Modifier.size(24.dp()));
             Text(label.clone(), style = MaterialTheme::typography().title_medium, modifier = Modifier.weight(1.0).padding_sides(start = 16.dp()));
-            Text(count.to_string(), style = MaterialTheme::typography().body_large, color = colors.on_surface_variant);
+            if let Some(n) = count {
+                Text(n.to_string(), style = MaterialTheme::typography().body_large, color = colors.on_surface_variant);
+            }
             VectorIcon(Icons::AutoMirrored::Filled::KeyboardArrowRight(), None, tint = colors.on_surface_variant);
         },
     );

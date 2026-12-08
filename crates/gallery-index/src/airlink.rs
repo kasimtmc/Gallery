@@ -70,6 +70,17 @@ pub fn send_target(s: &AirLinkStatus) -> SendTarget {
     }
 }
 
+/// What "Send to computer" does when the user chose a computer in the settings: straight to it, also when none is
+/// online (AirLink says it isn't); asked if it is offline but another is online (never sent to that one unasked). As
+/// [`send_target`] without a choice, or when that computer isn't paired any more.
+pub fn send_target_to(s: &AirLinkStatus, chosen: Option<&str>) -> SendTarget {
+    match s.computers.iter().find(|c| Some(c.id.as_str()) == chosen) {
+        None => send_target(s),
+        Some(c) if c.online || !s.computers.iter().any(|o| o.online) => SendTarget::Direct(c.id.clone()),
+        Some(_) => SendTarget::Pick,
+    }
+}
+
 /// The contract's version that has a send's progress (§3a).
 pub const PROGRESS_VERSION: u32 = 2;
 

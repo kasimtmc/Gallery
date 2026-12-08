@@ -2,6 +2,7 @@ pub mod actions;
 pub mod albums;
 pub mod filter;
 pub mod grid;
+pub mod hidden;
 pub mod info_sheet;
 pub mod labels;
 pub mod models;

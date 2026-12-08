@@ -69,7 +69,7 @@ fn export_image_with_clear_parts_is_png() {
     img.put_pixel(0, 0, image::Rgba([0, 0, 0, 0]));
     assert!(has_clear_parts(&img));
     let o = out("clear.png");
-    export_image(&img, &data("turned.jpg"), &EditStack::default(), &o).unwrap();
+    export_image(&img, &data("turned.jpg"), &EditStack::default(), &o, QUALITY).unwrap();
     assert_eq!(image::ImageFormat::from_path(&o).unwrap(), image::ImageFormat::Png);
     let back = image::open(&o).unwrap().to_rgba8();
     assert_eq!(back.get_pixel(0, 0)[3], 0);
@@ -81,8 +81,20 @@ fn export_image_opaque_is_jpeg_with_exif() {
     let img = image::RgbaImage::from_pixel(8, 6, image::Rgba([10, 20, 30, 255]));
     assert!(!has_clear_parts(&img));
     let o = out("opaque.jpg");
-    export_image(&img, &data("turned.jpg"), &EditStack::default(), &o).unwrap();
+    export_image(&img, &data("turned.jpg"), &EditStack::default(), &o, QUALITY).unwrap();
     let bytes = std::fs::read(&o).unwrap();
     assert!(bytes.windows(9).any(|w| w == b"TestCam 1"));
     assert_eq!(read_orientation(&o), Some(1));
+}
+
+#[test]
+fn a_lower_quality_makes_a_smaller_file() {
+    let img = image::RgbaImage::from_fn(64, 64, |x, y| image::Rgba([(x * 37 % 256) as u8, (y * 53 % 256) as u8, (x * y % 256) as u8, 255]));
+    let size = |quality: u8| {
+        let o = out(&format!("quality-{quality}.jpg"));
+        export_image(&img, &data("turned.jpg"), &EditStack::default(), &o, quality).unwrap();
+        std::fs::metadata(&o).unwrap().len()
+    };
+    assert!(size(85) < size(92));
+    assert!(size(92) < size(100));
 }

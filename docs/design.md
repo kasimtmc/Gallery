@@ -104,7 +104,8 @@ EditStack ──render()──▶ RgbaImage ──KompozR draws over it──▶
   preview keeps them where they were. KompozR draws them: on screen in a `Canvas`, and for saving into an off-screen
   `ImageBitmap` (`Canvas::from_image`) on the UI thread. KompozR tiles bitmaps bigger than the GPU's textures (up to
   32768 px), so a 200 MP save works.
-- A picture with see-through parts (a cut-out) is saved as PNG, everything else as JPEG at quality 92.
+- A picture with see-through parts (a cut-out) is saved as PNG, everything else as JPEG at quality 92
+  (85 or 100 if the user chose so in the settings).
 
 ### Threads
 
@@ -140,6 +141,26 @@ EditStack ──render()──▶ RgbaImage ──KompozR draws over it──▶
   normal viewer, otherwise in a single viewer; a video opens in Gallery's player.
 - **Settings:** theme (automatic, light, dark) and the system's dynamic colours (from the wallpaper). The editor, the
   player and the collage screen are always dark: colours are judged better on dark.
+
+### Hidden albums
+
+An album hidden in the settings leaves the grids, the albums, the memories, the search, the pickers and the trash:
+`Root` splits the library in two, and the hidden part goes only to an area of its own (`ui/hidden.rs`), with its own
+trash. The viewer gets the whole library, so a photo another app opens still shows.
+
+The area has a lock, on by default (`vault.rs`):
+- **The user's own PIN**, 4 to 8 digits, typed on the app's own pad. It is kept as a salted SHA-256 repeated 100 000
+  times. After five wrong tries the pad waits 30 s, then twice as long each time, up to an hour; the count is written
+  before a try is looked at, so closing the app doesn't reset it. There is no way to recover a PIN: a reset through
+  the phone's lock would let in anyone who knows the phone's code.
+- **The phone's lock** (fingerprint, face, PIN, pattern), through Android's own `BiometricPrompt` in
+  `GalleryBridge.kt`, until KompozR has one.
+
+It locks again when the app leaves the screen. What was open stays under the lock, so an unsaved edit isn't lost.
+While the area is open the window is `FLAG_SECURE`, and behind the lock AirLink's fling gets nothing. If the lock is on
+but there is nothing to ask for (no PIN yet, or the phone's lock was removed), the area opens and says so.
+
+It guards the area in Gallery, not the files: they aren't encrypted or moved, and other apps see them.
 
 ## Video
 
@@ -304,11 +325,13 @@ on a photo is copied out of its pack, so removing a pack leaves edits as they ar
 - The photo editor with every tab above, the collage, full-size saving through KompozR.
 - AI tools and their downloads.
 - AirLink: fling and "send to computer", with progress.
-- Settings (theme and system colours), the app's own slider, centred tool cards, the app icon
+- Settings: theme and system colours; columns and memories; hidden albums with a lock; saving quality and what Save does; the
+  player's engine, gestures and subtitles; the computer AirLink sends to. The app's own slider, centred tool cards, the app icon
   ([design/icon.svg](design/icon.svg)).
 
 **Waiting on KompozR**
 - The fix for green video frames drawn by KompozR on Adreno; then the player goes back to `Texture` and zoom returns.
+- An authentication prompt and a secure window, to replace the two calls in `GalleryBridge.kt`.
 - A media probe (size, frame rate, dynamic range, tracks) to replace `MediaExtractor` for the video labels.
 - Video thumbnails and the editor's frames moving off mpv to KompozR's thumbnail loader.
 - KompozR's transformer, to replace Media3 Transformer and to do the video editor's next stages: text, aspect ratio
@@ -317,6 +340,5 @@ on a photo is copied out of its pack, so removing a pack leaves edits as they ar
 **Next**
 - The desktop version: Linux, then Windows. The desktop development build already shows a folder; it needs its own
   index and thumbnails, and the player's desktop engine.
-- The settings rows marked "coming soon": grid and memories, editor (saving quality and default), videos, AirLink.
 - Later: people albums, text recognition, duplicate cleanup, sky replacement, portrait blur, a locked album, and heavy
   AI work sent to the user's own computer.

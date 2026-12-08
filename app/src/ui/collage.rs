@@ -143,9 +143,10 @@ pub fn CollageScreen(items: Vec<MediaItem>, library: Arc<[MediaItem]>, on_close:
                 let _ = std::fs::create_dir_all(&dir);
                 let tmp = dir.join("collage.jpg");
                 let src = PathBuf::from(&first.path);
+                let quality = crate::settings::get().quality;
                 let written = with_context_background(Dispatchers::IO, {
                     let tmp = tmp.clone();
-                    move || async move { crate::ui::editor::save::write(&bitmap, &src, &tmp) }
+                    move || async move { crate::ui::editor::save::write(&bitmap, &src, &tmp, quality) }
                 })
                 .await;
                 if written && bridge().save_copy(&first, &tmp, &file_name()).is_some() {

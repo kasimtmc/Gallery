@@ -555,6 +555,42 @@ object GalleryBridge {
         } catch (e: Exception) { false }
     }
 
+    // ---- the hidden albums' lock: the phone's own (the system's prompt, no library) ----
+
+    fun phoneLockReady(): Boolean = activity.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceSecure == true
+
+    /** Fingerprint, face, or the phone's PIN, pattern or password; the answer is request 106. */
+    fun askPhoneLock(title: ByteArray) {
+        activity.runOnUiThread {
+            try {
+                val allowed = android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_WEAK or
+                    android.hardware.biometrics.BiometricManager.Authenticators.DEVICE_CREDENTIAL
+                android.hardware.biometrics.BiometricPrompt.Builder(activity)
+                    .setTitle(String(title))
+                    .setAllowedAuthenticators(allowed)
+                    .build()
+                    .authenticate(android.os.CancellationSignal(), activity.mainExecutor,
+                        object : android.hardware.biometrics.BiometricPrompt.AuthenticationCallback() {
+                            override fun onAuthenticationSucceeded(r: android.hardware.biometrics.BiometricPrompt.AuthenticationResult?) =
+                                nativeRequestResult(106, true)
+                            // (cancelled, too many tries…: a finger not known only shows in the prompt)
+                            override fun onAuthenticationError(code: Int, text: CharSequence?) = nativeRequestResult(106, false)
+                        })
+            } catch (e: Exception) {
+                android.util.Log.w("gallery", "the phone's lock couldn't be asked for", e)
+                nativeRequestResult(106, false)
+            }
+        }
+    }
+
+    /** No screenshots of the window, nor its picture among the recent apps, while `secure`. */
+    fun setSecure(secure: Boolean) {
+        activity.runOnUiThread {
+            val flag = android.view.WindowManager.LayoutParams.FLAG_SECURE
+            if (secure) activity.window.addFlags(flag) else activity.window.clearFlags(flag)
+        }
+    }
+
     // ---- AirLink (docs/airlink-contract.md) ----
 
     /** An item Gallery shows now: one of MediaStore's (its uri) or a file of Gallery's own (its path). */

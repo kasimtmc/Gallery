@@ -1,65 +1,246 @@
-//! The settings screen (a draft): the look (theme, the system's colours), the AI models, what comes later, and about
-//! the app (its version, the licences of what it carries).
+//! The settings screen: the look (theme, the system's colours), the AI models, a page each for the grid, the editor,
+//! the videos and AirLink, the hidden albums (`hidden.rs`), and about the app (its version, the licences of what it carries).
 
 use crate::Res;
-use crate::settings::{self, Theme};
+use crate::platform::bridge;
+use crate::settings::{self, QUALITIES, SEEK_STEPS, SUBTITLE_SIZES, SaveAs, Theme};
+use gallery_index::airlink::AirLinkStatus;
+use gallery_index::COLUMN_STEPS;
 use kompoz::prelude::*;
 use std::rc::Rc;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Page {
+    Main,
+    Grid,
+    Editor,
+    Videos,
+    AirLink,
+}
+
 #[kompozable]
 pub fn SettingsScreen(on_back: Rc<dyn Fn()>) {
+    let page = remember(|| mutable_state_of(Page::Main));
+    let to_main = page.clone();
+    BackHandler(enabled = page.get() != Page::Main, on_back = move || to_main.set(Page::Main));
+    let now = page.get();
+    let title = match now {
+        Page::Main => Res::string::settings(),
+        Page::Grid => Res::string::settings_grid(),
+        Page::Editor => Res::string::settings_editor(),
+        Page::Videos => Res::string::settings_videos(),
+        Page::AirLink => Res::string::settings_airlink(),
+    };
+    let up = page.clone();
     Scaffold(
         top_bar = move || {
-            let back = on_back.clone();
+            let (back, up, title) = (on_back.clone(), up.clone(), title.clone());
             TopAppBar(
-                title = || Text(string_resource(Res::string::settings())),
+                title = move || Text(string_resource(title.clone())),
                 navigation_icon = move || {
-                    let back = back.clone();
+                    let (back, up) = (back.clone(), up.clone());
                     IconButton(
-                        on_click = move || back(),
+                        on_click = move || if up.get() == Page::Main { back() } else { up.set(Page::Main) },
                         content = || VectorIcon(Icons::AutoMirrored::Filled::ArrowBack(), Some(string_resource(Res::string::back()))),
                     );
                 },
             );
         },
         content = move |padding: PaddingValues| {
-            Column(
-                modifier = Modifier
-                    .padding_values(padding)
-                    .fill_max_size()
-                    .vertical_scroll(&remember_scroll_state())
-                    .window_insets_padding(WindowInsets::navigation_bars()),
-                content = || {
-                    Heading(string_resource(Res::string::settings_look()));
-                    ThemeRow();
-                    SystemColorsRow();
-                    Heading(string_resource(Res::string::settings_ai()));
-                    Item(
-                        string_resource(Res::string::models_open()),
-                        string_resource(Res::string::settings_models_info()),
-                        Some(Rc::new(crate::ui::models::open)),
-                    );
-                    Heading(string_resource(Res::string::settings_soon()));
-                    for (title, info) in [
-                        (Res::string::settings_grid(), Res::string::settings_grid_info()),
-                        (Res::string::settings_editor(), Res::string::settings_editor_info()),
-                        (Res::string::settings_videos(), Res::string::settings_videos_info()),
-                        (Res::string::settings_airlink(), Res::string::settings_airlink_info()),
-                    ] {
-                        Item(string_resource(title), string_resource(info), None);
-                    }
-                    Heading(string_resource(Res::string::settings_about()));
-                    Item(format!("Gallery {}", env!("CARGO_PKG_VERSION")), string_resource(Res::string::settings_brand()), None);
-                    Item(string_resource(Res::string::settings_licences()), string_resource(Res::string::settings_licences_info()), None);
-                    Spacer(modifier = Modifier.height(24.dp()));
-                },
-            );
+            let page = page.clone();
+            // (each page its own scroll)
+            key(&format!("{now:?}"), || {
+                Column(
+                    modifier = Modifier
+                        .padding_values(padding)
+                        .fill_max_size()
+                        .vertical_scroll(&remember_scroll_state())
+                        .window_insets_padding(WindowInsets::navigation_bars()),
+                    content = move || {
+                        match now {
+                            Page::Main => MainPage(page.clone()),
+                            Page::Grid => GridPage(),
+                            Page::Editor => EditorPage(),
+                            Page::Videos => VideosPage(),
+                            Page::AirLink => AirLinkPage(),
+                        }
+                        Spacer(modifier = Modifier.height(24.dp()));
+                    },
+                );
+            });
         },
     );
 }
 
 #[kompozable]
-fn Heading(text: String) {
+fn MainPage(page: MutableState<Page>) {
+    let s = settings::get();
+    Heading(string_resource(Res::string::settings_look()));
+    Choice(
+        string_resource(Res::string::settings_theme()),
+        None,
+        vec![
+            (string_resource(Res::string::settings_theme_auto()), s.theme == Theme::Auto),
+            (string_resource(Res::string::settings_theme_light()), s.theme == Theme::Light),
+            (string_resource(Res::string::settings_theme_dark()), s.theme == Theme::Dark),
+        ],
+        Rc::new(|i| settings::change(|s| s.theme = [Theme::Auto, Theme::Light, Theme::Dark][i])),
+    );
+    Toggle(
+        string_resource(Res::string::settings_system_colors()),
+        string_resource(Res::string::settings_system_colors_info()),
+        s.system_colors,
+        Rc::new(|v| settings::change(|s| s.system_colors = v)),
+    );
+    Heading(string_resource(Res::string::settings_features()));
+    for (to, title, info) in [
+        (Page::Grid, Res::string::settings_grid(), Res::string::settings_grid_info()),
+        (Page::Editor, Res::string::settings_editor(), Res::string::settings_editor_info()),
+        (Page::Videos, Res::string::settings_videos(), Res::string::settings_videos_info()),
+        (Page::AirLink, Res::string::settings_airlink(), Res::string::settings_airlink_info()),
+    ] {
+        let page = page.clone();
+        Item(string_resource(title), string_resource(info), Some(Rc::new(move || page.set(to))));
+    }
+    Item(
+        string_resource(Res::string::settings_hidden()),
+        string_resource(Res::string::settings_hidden_row()),
+        Some(Rc::new(crate::vault::enter)),
+    );
+    Heading(string_resource(Res::string::settings_ai()));
+    Item(
+        string_resource(Res::string::models_open()),
+        string_resource(Res::string::settings_models_info()),
+        Some(Rc::new(crate::ui::models::open)),
+    );
+    Heading(string_resource(Res::string::settings_about()));
+    Item(format!("Gallery {}", env!("CARGO_PKG_VERSION")), string_resource(Res::string::settings_brand()), None);
+    Item(string_resource(Res::string::settings_licences()), string_resource(Res::string::settings_licences_info()), None);
+}
+
+/// The grid's columns, the memories.
+#[kompozable]
+fn GridPage() {
+    let s = settings::get();
+    Choice(
+        string_resource(Res::string::settings_columns()),
+        Some(string_resource(Res::string::settings_columns_info())),
+        COLUMN_STEPS.iter().map(|c| (c.to_string(), *c == s.columns)).collect(),
+        Rc::new(|i| settings::change(|s| s.columns = COLUMN_STEPS[i])),
+    );
+    Toggle(
+        string_resource(Res::string::settings_memories()),
+        string_resource(Res::string::settings_memories_info()),
+        s.memories,
+        Rc::new(|v| settings::change(|s| s.memories = v)),
+    );
+}
+
+/// How an edit is saved.
+#[kompozable]
+fn EditorPage() {
+    let s = settings::get();
+    let names = [Res::string::settings_quality_normal(), Res::string::settings_quality_high(), Res::string::settings_quality_best()];
+    Choice(
+        string_resource(Res::string::settings_quality()),
+        Some(string_resource(Res::string::settings_quality_info())),
+        QUALITIES.iter().zip(names).map(|(q, n)| (string_resource(n), *q == s.quality)).collect(),
+        Rc::new(|i| settings::change(|s| s.quality = QUALITIES[i])),
+    );
+    Choice(
+        string_resource(Res::string::settings_save_as()),
+        Some(string_resource(Res::string::settings_save_as_info())),
+        vec![
+            (string_resource(Res::string::settings_save_ask()), s.save_as == SaveAs::Ask),
+            (string_resource(Res::string::settings_save_copy()), s.save_as == SaveAs::Copy),
+            (string_resource(Res::string::settings_save_over()), s.save_as == SaveAs::Over),
+        ],
+        Rc::new(|i| settings::change(|s| s.save_as = [SaveAs::Ask, SaveAs::Copy, SaveAs::Over][i])),
+    );
+}
+
+/// The player: its engine, gestures and subtitles.
+#[kompozable]
+fn VideosPage() {
+    let s = settings::get();
+    Choice(
+        string_resource(Res::string::settings_engine()),
+        Some(string_resource(Res::string::settings_engine_info())),
+        vec![
+            (string_resource(Res::string::settings_engine_auto()), !s.always_mpv),
+            (string_resource(Res::string::settings_engine_mpv()), s.always_mpv),
+        ],
+        Rc::new(|i| settings::change(|s| s.always_mpv = i == 1)),
+    );
+    Choice(
+        string_resource(Res::string::settings_seek()),
+        Some(string_resource(Res::string::settings_seek_info())),
+        SEEK_STEPS.iter().map(|n| (string_resource_formatted(Res::string::settings_seconds(), &[&(*n as i32)]), *n == s.seek_step)).collect(),
+        Rc::new(|i| settings::change(|s| s.seek_step = SEEK_STEPS[i])),
+    );
+    Toggle(
+        string_resource(Res::string::settings_swipes()),
+        string_resource(Res::string::settings_swipes_info()),
+        s.swipes,
+        Rc::new(|v| settings::change(|s| s.swipes = v)),
+    );
+    Toggle(
+        string_resource(Res::string::settings_subtitles()),
+        string_resource(Res::string::settings_subtitles_info()),
+        s.subtitles,
+        Rc::new(|v| settings::change(|s| s.subtitles = v)),
+    );
+    let names = [Res::string::settings_size_small(), Res::string::settings_size_normal(), Res::string::settings_size_large()];
+    Choice(
+        string_resource(Res::string::settings_subtitle_size()),
+        None,
+        SUBTITLE_SIZES.iter().zip(names).map(|(p, n)| (string_resource(n), *p == s.subtitle_size)).collect(),
+        Rc::new(|i| settings::change(|s| s.subtitle_size = SUBTITLE_SIZES[i])),
+    );
+}
+
+/// The computer "Send to computer" goes to, among AirLink's paired ones (asked of AirLink as the page opens).
+#[kompozable]
+fn AirLinkPage() {
+    // (none: not answered yet)
+    let status = remember(|| mutable_state_of(None::<Option<AirLinkStatus>>));
+    let answer = status.clone();
+    LaunchedEffect((), async move {
+        let s = with_context_background(Dispatchers::IO, || async { bridge().airlink_status() }).await;
+        answer.set(Some(s));
+    });
+    let Some(status) = status.get() else { return };
+    let computers = status.map(|s| s.computers).unwrap_or_default();
+    if computers.is_empty() {
+        Text(
+            string_resource(Res::string::settings_airlink_missing()),
+            color = MaterialTheme::color_scheme().on_surface_variant,
+            modifier = Modifier.padding(16.dp()),
+        );
+        return;
+    }
+    Heading(string_resource(Res::string::settings_computer()));
+    // (a computer no longer paired: automatic again)
+    let chosen = settings::get().computer.filter(|id| computers.iter().any(|c| c.id == *id));
+    Pick(
+        string_resource(Res::string::settings_computer_auto()),
+        string_resource(Res::string::settings_computer_auto_info()),
+        chosen.is_none(),
+        Rc::new(|| settings::change(|s| s.computer = None)),
+    );
+    for c in computers {
+        let id = c.id.clone();
+        Pick(
+            c.name.clone(),
+            string_resource(if c.online { Res::string::settings_computer_online() } else { Res::string::computer_offline() }),
+            chosen.as_ref() == Some(&c.id),
+            Rc::new(move || settings::change(|s| s.computer = Some(id.clone()))),
+        );
+    }
+}
+
+#[kompozable]
+pub(crate) fn Heading(text: String) {
     Text(
         text,
         color = MaterialTheme::color_scheme().primary,
@@ -68,74 +249,73 @@ fn Heading(text: String) {
     );
 }
 
-/// A row: its title over a line of what it is; tapped, `on_click` (none: shown faded, not yet working).
+/// A title over a line of what it is.
 #[kompozable]
-fn Item(title: String, info: String, on_click: Option<Rc<dyn Fn()>>) {
-    let on = on_click.is_some();
+fn Words(title: String, info: String) {
+    Text(title, style = MaterialTheme::typography().body_large);
+    Text(info, style = MaterialTheme::typography().body_medium, color = MaterialTheme::color_scheme().on_surface_variant);
+}
+
+/// A row; tapped, `on_click` (none: only told).
+#[kompozable]
+pub(crate) fn Item(title: String, info: String, on_click: Option<Rc<dyn Fn()>>) {
     let mut m = Modifier.fill_max_width();
-    if let Some(f) = on_click.clone() {
+    if let Some(f) = on_click {
         m = m.clickable(on_click = move || f());
     }
-    Column(
-        modifier = m.padding_hv(16.dp(), 12.dp()),
+    Column(modifier = m.padding_hv(16.dp(), 12.dp()), content = move || Words(title.clone(), info.clone()));
+}
+
+/// A row with a switch.
+#[kompozable]
+pub(crate) fn Toggle(title: String, info: String, on: bool, set: Rc<dyn Fn(bool)>) {
+    let tapped = set.clone();
+    Row(
+        modifier = Modifier.fill_max_width().clickable(on_click = move || tapped(!on)).padding_hv(16.dp(), 12.dp()),
+        vertical_alignment = Alignment::CenterVertically,
         content = move || {
-            let alpha = if on { 1.0 } else { 0.5 };
-            Text(title.clone(), style = MaterialTheme::typography().body_large, color = MaterialTheme::color_scheme().on_surface.copy(alpha = alpha));
-            Text(info.clone(), style = MaterialTheme::typography().body_medium, color = MaterialTheme::color_scheme().on_surface_variant.copy(alpha = alpha));
+            let (title, info) = (title.clone(), info.clone());
+            Column(modifier = Modifier.weight(1.0).padding_sides(end = 16.dp()), content = move || Words(title.clone(), info.clone()));
+            Switch(on, Some(set.clone()));
         },
     );
 }
 
+/// A row with a radio button.
 #[kompozable]
-fn ThemeRow() {
-    let s = settings::get();
-    Column(
-        modifier = Modifier.fill_max_width().padding_hv(16.dp(), 8.dp()),
+fn Pick(title: String, info: String, on: bool, pick: Rc<dyn Fn()>) {
+    Row(
+        modifier = Modifier.fill_max_width().clickable(on_click = move || pick()).padding_hv(16.dp(), 12.dp()),
+        vertical_alignment = Alignment::CenterVertically,
         content = move || {
-            Text(string_resource(Res::string::settings_theme()), style = MaterialTheme::typography().body_large);
-            Row(
+            RadioButton(on, None);
+            let (title, info) = (title.clone(), info.clone());
+            Column(modifier = Modifier.weight(1.0).padding_sides(start = 16.dp()), content = move || Words(title.clone(), info.clone()));
+        },
+    );
+}
+
+/// A setting with a few values: its title, what it is, the values as chips (`pick` gets the tapped one's place).
+#[kompozable]
+fn Choice(title: String, info: Option<String>, values: Vec<(String, bool)>, pick: Rc<dyn Fn(usize)>) {
+    Column(
+        modifier = Modifier.fill_max_width().padding_hv(16.dp(), 12.dp()),
+        content = move || {
+            Text(title.clone(), style = MaterialTheme::typography().body_large);
+            if let Some(info) = info.clone() {
+                Text(info, style = MaterialTheme::typography().body_medium, color = MaterialTheme::color_scheme().on_surface_variant);
+            }
+            let (values, pick) = (values.clone(), pick.clone());
+            FlowRow(
                 modifier = Modifier.padding_sides(top = 8.dp()),
                 horizontal_arrangement = Arrangement::spaced_by(8.dp()),
                 content = move || {
-                    for (t, name) in [
-                        (Theme::Auto, Res::string::settings_theme_auto()),
-                        (Theme::Light, Res::string::settings_theme_light()),
-                        (Theme::Dark, Res::string::settings_theme_dark()),
-                    ] {
-                        FilterChip(
-                            selected = s.theme == t,
-                            on_click = move || settings::set(settings::Settings { theme: t, ..settings::get() }),
-                            label = move || Text(string_resource(name.clone())),
-                        );
+                    for (i, (name, on)) in values.clone().into_iter().enumerate() {
+                        let pick = pick.clone();
+                        FilterChip(selected = on, on_click = move || pick(i), label = move || Text(name.clone()));
                     }
                 },
             );
-        },
-    );
-}
-
-#[kompozable]
-fn SystemColorsRow() {
-    let on = settings::get().system_colors;
-    Row(
-        modifier = Modifier
-            .fill_max_width()
-            .clickable(on_click = move || settings::set(settings::Settings { system_colors: !on, ..settings::get() }))
-            .padding_hv(16.dp(), 12.dp()),
-        vertical_alignment = Alignment::CenterVertically,
-        content = move || {
-            Column(
-                modifier = Modifier.weight(1.0),
-                content = || {
-                    Text(string_resource(Res::string::settings_system_colors()), style = MaterialTheme::typography().body_large);
-                    Text(
-                        string_resource(Res::string::settings_system_colors_info()),
-                        style = MaterialTheme::typography().body_medium,
-                        color = MaterialTheme::color_scheme().on_surface_variant,
-                    );
-                },
-            );
-            Switch(on, Some(Rc::new(move |v: bool| settings::set(settings::Settings { system_colors: v, ..settings::get() })) as Rc<dyn Fn(bool)>));
         },
     );
 }
