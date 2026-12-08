@@ -90,14 +90,32 @@ fn load(item: &MediaItem, size: u32) -> ThumbState {
     }
     let path = c.path_for(&key);
     // (a video the system can't read — AVI, WMV… — gets a frame from mpv)
-    if bridge().thumbnail(item, size, &path)
-        || (item.kind == gallery_index::MediaKind::Video && crate::player::video_thumbnail(&item.path, size, &path))
-    {
-        ThumbState::Ready(path)
-    } else {
-        c.mark_failed(&key);
-        ThumbState::Failed
+    let make = || {
+        bridge().thumbnail(item, size, &path)
+            || (item.kind == gallery_index::MediaKind::Video && crate::player::video_thumbnail(&item.path, size, &path))
+    };
+    if make() {
+        return ThumbState::Ready(path);
     }
+    // A file changed a moment ago (saved over, still being written or scanned): asked again a little later, and its
+    // failure not kept (a later look tries again).
+    if just_changed(item) {
+        for wait in [400, 1000, 2500] {
+            std::thread::sleep(std::time::Duration::from_millis(wait));
+            if make() {
+                return ThumbState::Ready(path);
+            }
+        }
+        return ThumbState::Failed;
+    }
+    c.mark_failed(&key);
+    ThumbState::Failed
+}
+
+/// Whether the item's file changed within the last minute.
+fn just_changed(item: &MediaItem) -> bool {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
+    (now - item.modified_ms).abs() < 60_000
 }
 
 /// The item's thumbnail file at `size` (made now if it isn't yet; on the caller's thread), none if it can't be.
