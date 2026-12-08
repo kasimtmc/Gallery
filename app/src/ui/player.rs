@@ -16,6 +16,7 @@ use crate::ui::track_sheet::TrackSheet;
 use kompoz::prelude::*;
 use kompoz::ui::input::{PointerInputChange, PointerInputScope};
 use plyg_mpv::player::{SPEEDS, level_from_drag, seek_from_drag};
+use std::os::fd::IntoRawFd;
 use std::rc::Rc;
 
 /// How far a double tap and the buttons jump.
@@ -57,16 +58,27 @@ pub fn PlayerScreen(source: String, title: String, on_close: Rc<dyn Fn()>) {
         crate::platform::set_shown(&shown);
         on_dispose(move || crate::platform::set_shown(&before))
     });
+    // KompozR's engine reads the same open file as mpv will: mpv waits until it is closed
+    let shared = remember_keyed(source.clone(), || mutable_state_of(false));
+    let (both, taken, again) = (shared.clone(), on_mpv.get().is_some(), source.clone());
+    LaunchedEffect((source.clone(), taken), async move {
+        if taken && both.get() {
+            delay(400).await;
+            crate::player::own::rewind(&again);
+            both.set(false);
+        }
+    });
     match on_mpv.get() {
+        Some(_) if shared.get() => Box(modifier = Modifier.fill_max_size().background(Color::Black)),
         Some(at) => key(&format!("mpv:{source}"), || MpvScreen(source.clone(), title.clone(), on_close.clone(), at)),
-        None => key(&format!("kompoz:{source}"), || KompozScreen(source.clone(), title.clone(), on_close.clone(), on_mpv.clone())),
+        None => key(&format!("kompoz:{source}"), || KompozScreen(source.clone(), title.clone(), on_close.clone(), on_mpv.clone(), shared.clone())),
     }
 }
 
 /// The player on KompozR's own engine; a failure (it can't open the media, or plays it without its sound) moves it to
 /// mpv at the position it had.
 #[kompozable]
-fn KompozScreen(source: String, title: String, on_close: Rc<dyn Fn()>, on_mpv: MutableState<Option<i64>>) {
+fn KompozScreen(source: String, title: String, on_close: Rc<dyn Fn()>, on_mpv: MutableState<Option<i64>>, shared: MutableState<bool>) {
     use_own_engine();
     let state = kompoz::media_player::remember_video_player_state();
     let engine: Rc<Kompoz> = remember_keyed(source.clone(), || {
@@ -78,16 +90,28 @@ fn KompozScreen(source: String, title: String, on_close: Rc<dyn Fn()>, on_mpv: M
     let (opening, opened) = (state.clone(), source.clone());
     LaunchedEffect(source.clone(), async move {
         let source = opened;
-        // (a descriptor another app gave is lent as a copy: mpv still has the original if it takes over)
+        // (a descriptor another app gave stays mpv's, should it take over: the file is opened again, or where that
+        // isn't allowed the descriptor copied, which shares its reading position)
         let uri = match crate::player::own::descriptor(&source) {
-            Some(fd) => dup_fd(fd).map_or_else(|| uri_of(&source), |d| format!("fd:{d}")),
+            Some(fd) => match open_again(fd) {
+                Some(d) => format!("fd:{d}"),
+                None => {
+                    shared.set(true);
+                    crate::player::own::copy(&source).map_or_else(|| uri_of(&source), |f| format!("fd:{}", f.into_raw_fd()))
+                }
+            },
             None => uri_of(&source),
         };
         opening.open_uri(uri);
     });
     let now = engine.state();
     let failed = now.error.is_some();
-    let silent = engine.sound_missing();
+    let hides = remember_keyed(source.clone(), || mutable_state_of(false));
+    let (looked, found) = (source.clone(), hides.clone());
+    LaunchedEffect(source.clone(), async move {
+        found.set(with_context_background(Dispatchers::IO, move || async move { crate::player::own::hides_sound(&looked) }).await);
+    });
+    let silent = engine.sound_missing(hides.get());
     // the media's own subtitles off as it opens, when the settings say so (once its tracks are known)
     let has_subtitles = now.tracks.subtitles.iter().any(|t| !t.external);
     let quiet = engine.clone();
@@ -104,11 +128,13 @@ fn KompozScreen(source: String, title: String, on_close: Rc<dyn Fn()>, on_mpv: M
         // (a moment for the sound's track to start before calling it missing)
         if silent {
             delay(600).await;
-            if !watch.sound_missing() {
+            if !watch.sound_missing(hides.get()) {
                 return;
             }
         }
         let at = watch.state().position_ms.max(0);
+        // (from its start if it only just began: the first words weren't heard)
+        let at = if silent && at < 2000 { 0 } else { at };
         crate::platform::log(&format!("video: KompozR's engine can't play it ({:?}), on mpv from {at} ms", watch.state().error));
         watch.stop();
         to_mpv.set(Some(at));
@@ -126,17 +152,9 @@ fn KompozScreen(source: String, title: String, on_close: Rc<dyn Fn()>, on_mpv: M
     PlayerView(source, title, on_close, engine as Rc<dyn Engine>, surface);
 }
 
-/// A copy of a file descriptor (none if it isn't open).
-fn dup_fd(fd: i32) -> Option<i32> {
-    use std::os::fd::{BorrowedFd, IntoRawFd};
-    if fd < 0 {
-        return None;
-    }
-    // SAFETY: the descriptor is the one Android gave the app for this video and stays open while it plays; it is only
-    // borrowed to be copied.
-    let borrowed = unsafe { BorrowedFd::borrow_raw(fd) };
-    let owned = borrowed.try_clone_to_owned().ok()?;
-    Some(owned.into_raw_fd())
+/// The file of a descriptor opened once more, with a reading position of its own.
+fn open_again(fd: i32) -> Option<i32> {
+    std::fs::File::open(format!("/proc/self/fd/{fd}")).ok().map(|f| f.into_raw_fd())
 }
 
 /// The player on mpv, from `at` ms.

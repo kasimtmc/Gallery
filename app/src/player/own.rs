@@ -31,6 +31,40 @@ pub fn uri_of(source: &str) -> String {
     }
 }
 
+/// Whether the media is in a container of which Android lists only some sound: Matroska (AC3, E-AC3 and DTS are left
+/// out even where the phone decodes them) and MPEG-TS (DTS). On a worker.
+pub fn hides_sound(source: &str) -> bool {
+    use std::os::unix::fs::FileExt;
+    let file = if descriptor(source).is_some() { copy(source) } else { std::fs::File::open(source).ok() };
+    let mut head = [0u8; 200];
+    // (read at its place: a copy shares the original's position)
+    file.and_then(|f| f.read_at(&mut head, 0).ok()).is_some_and(|n| head_hides_sound(&head[..n]))
+}
+
+/// A copy of the source's descriptor, none if it isn't one.
+pub fn copy(source: &str) -> Option<std::fs::File> {
+    let fd = descriptor(source).filter(|fd| *fd >= 0)?;
+    // SAFETY: the descriptor stays open while its video plays; it is only borrowed to be copied.
+    let borrowed = unsafe { std::os::fd::BorrowedFd::borrow_raw(fd) };
+    borrowed.try_clone_to_owned().ok().map(std::fs::File::from)
+}
+
+/// Puts a descriptor's reading position back at the start.
+pub fn rewind(source: &str) {
+    use std::io::Seek;
+    if let Some(mut f) = copy(source) {
+        let _ = f.rewind();
+    }
+}
+
+fn head_hides_sound(head: &[u8]) -> bool {
+    // (WebM is Matroska too, with sound Android always lists)
+    let matroska = head.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]) && head.windows(8).any(|w| w == b"matroska");
+    // packets of 188 bytes, or of 192 (a Blu-ray's, a camera's)
+    let ts = |first: usize, size: usize| head.get(first) == Some(&0x47) && head.get(first + size) == Some(&0x47);
+    matroska || ts(0, 188) || ts(4, 192)
+}
+
 pub struct Kompoz {
     pub player: Rc<dyn VideoPlayerState>,
     pub zoom: MutableState<f32>,
@@ -55,11 +89,11 @@ impl Kompoz {
     }
 
     /// Whether its sound failed: the media has audio tracks but none plays (a codec the phone doesn't decode: DTS,
-    /// AC3 on most phones).
-    pub fn sound_missing(&self) -> bool {
+    /// AC3 on most phones), or it has none in a container whose tracks Android leaves out (`hides_sound`).
+    pub fn sound_missing(&self, hides: bool) -> bool {
         let tracks = self.player.tracks();
         let audio: Vec<&MediaTrack> = tracks.iter().filter(|t| t.r#type == TrackType::AUDIO).collect();
-        self.player.has_media() && !audio.is_empty() && !audio.iter().any(|t| t.selected)
+        self.player.has_media() && (hides || !audio.is_empty()) && !audio.iter().any(|t| t.selected)
     }
 }
 
@@ -202,5 +236,25 @@ impl Engine for Kompoz {
 
     fn set_volume(&self, level: f32) {
         self.player.set_volume(level.clamp(0.0, 1.0));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn matroska_and_ts_may_hide_their_sound() {
+        let ebml = |kind: &[u8]| [&[0x1a, 0x45, 0xdf, 0xa3, 0x9f, 0x42, 0x82, 0x88][..], kind, &[0; 100]].concat();
+        assert!(head_hides_sound(&ebml(b"matroska")));
+        assert!(!head_hides_sound(&ebml(b"webm")));
+        let mut ts = [0u8; 200];
+        (ts[0], ts[188]) = (0x47, 0x47);
+        assert!(head_hides_sound(&ts));
+        let mut m2ts = [0u8; 200];
+        (m2ts[4], m2ts[196]) = (0x47, 0x47);
+        assert!(head_hides_sound(&m2ts));
+        assert!(!head_hides_sound(b"\0\0\0\x20ftypisom"));
+        assert!(!head_hides_sound(b""));
     }
 }
