@@ -332,4 +332,27 @@
     <string name="beauty_legs_hint">Çizgiyi bacakların başladığı yere sürükle, sonra uzat.</string>
     <string name="beauty_reset">Sıfırla</string>
     <string name="ai_upscale">Süper çözünürlük</string>
+    <string name="settings">Ayarlar</string>
+    <string name="settings_look">Görünüm</string>
+    <string name="settings_theme">Tema</string>
+    <string name="settings_theme_auto">Otomatik</string>
+    <string name="settings_theme_light">Açık</string>
+    <string name="settings_theme_dark">Koyu</string>
+    <string name="settings_system_colors">Sistem renkleri</string>
+    <string name="settings_system_colors_info">Duvar kağıdından gelen sistem renkleri</string>
+    <string name="settings_ai">Yapay zekâ</string>
+    <string name="settings_models_info">İndirilen modeller ve boyutları</string>
+    <string name="settings_soon">Yakında</string>
+    <string name="settings_grid">Izgara ve anılar</string>
+    <string name="settings_grid_info">Sütunlar, anılar, gizli albümler</string>
+    <string name="settings_editor">Editör</string>
+    <string name="settings_editor_info">Kaydetme kalitesi, kopya olarak ya da üzerine kaydetme</string>
+    <string name="settings_videos">Videolar</string>
+    <string name="settings_videos_info">Oynatıcı, hareketleri, altyazılar</string>
+    <string name="settings_airlink">AirLink</string>
+    <string name="settings_airlink_info">Bilgisayara gönderme</string>
+    <string name="settings_about">Hakkında</string>
+    <string name="settings_brand">plyGround</string>
+    <string name="settings_licences">Lisanslar</string>
+    <string name="settings_licences_info">Yazı tipleri: Fira Sans (SIL OFL 1.1), Roboto Mono (Apache 2.0), DejaVu Serif (özgür). Çıkartma paketleri: her biri kendi lisansıyla, yanında gösterilir.</string>
 </resources>

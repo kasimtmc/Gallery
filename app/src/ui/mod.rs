@@ -9,6 +9,7 @@ pub mod photos;
 pub mod root;
 pub mod search;
 pub mod send;
+pub mod settings;
 pub mod shell;
 pub mod slider;
 pub mod collage;

@@ -14,6 +14,7 @@ pub enum Screen {
     Tabs,
     Grid { filter: Filter, title: String },
     Search,
+    Settings,
 }
 
 #[kompozable]
@@ -28,6 +29,14 @@ pub fn Shell(library: Library, on_open: OnOpen) {
         stack.set(s);
     });
     match stack.get().last().cloned() {
+        Some(Screen::Settings) => {
+            let back = stack.clone();
+            crate::ui::settings::SettingsScreen(Rc::new(move || {
+                let mut s = back.get();
+                s.pop();
+                back.set(s);
+            }));
+        }
         Some(Screen::Search) => {
             let back = stack.clone();
             crate::ui::search::SearchScreen(
@@ -106,6 +115,12 @@ pub fn Shell(library: Library, on_open: OnOpen) {
                 if i.kind == gallery_index::MediaKind::Video { (p, v + 1) } else { (p + 1, v) }
             });
             let header: Rc<dyn Fn()> = Rc::new(move || PhotosHeader(photos, videos));
+            let settings_stack = stack.clone();
+            let open_settings: Rc<dyn Fn()> = Rc::new(move || {
+                let mut st = settings_stack.get();
+                st.push(Screen::Settings);
+                settings_stack.set(st);
+            });
             let tab_bar = tab.clone();
             let selecting = remember(|| mutable_state_of(false));
             Box(
@@ -122,14 +137,18 @@ pub fn Shell(library: Library, on_open: OnOpen) {
                             selecting = Some(selecting.clone()),
                         );
                         // search, over the grid's top
-                        let search = open_search.clone();
+                        let (search, settings) = (open_search.clone(), open_settings.clone());
                         Row(
                             modifier = Modifier.align(Alignment::TopEnd).window_insets_padding(WindowInsets::status_bars()).padding(8.dp()),
                             content = move || {
-                                let search = search.clone();
+                                let (search, settings) = (search.clone(), settings.clone());
                                 IconButton(
                                     on_click = move || search(),
                                     content = || VectorIcon(Icons::Filled::Search(), Some(string_resource(Res::string::search()))),
+                                );
+                                IconButton(
+                                    on_click = move || settings(),
+                                    content = || VectorIcon(Icons::Filled::Settings(), Some(string_resource(Res::string::settings()))),
                                 );
                             },
                         );

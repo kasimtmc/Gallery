@@ -14,6 +14,7 @@ pub mod places;
 pub mod platform;
 pub mod player;
 pub mod search;
+pub mod settings;
 pub mod state;
 pub mod stickers;
 pub mod thumbs;
@@ -29,7 +30,19 @@ pub const TITLE: &str = "Gallery";
 
 #[kompozable]
 pub fn App() {
-    MaterialTheme(content = move || {
+    let s = settings::get();
+    let dark = match s.theme {
+        settings::Theme::Auto => is_system_in_dark_theme(),
+        settings::Theme::Light => false,
+        settings::Theme::Dark => true,
+    };
+    let scheme = match (s.system_colors, dark) {
+        (true, true) => dynamic_dark_color_scheme(),
+        (true, false) => dynamic_light_color_scheme(),
+        (false, true) => dark_color_scheme(),
+        (false, false) => light_color_scheme(),
+    };
+    MaterialTheme(color_scheme = scheme, content = move || {
         Surface(modifier = Modifier.fill_max_size(), content = move || ui::root::Root());
     });
 }
