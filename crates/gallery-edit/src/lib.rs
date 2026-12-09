@@ -33,6 +33,16 @@ use image::{RgbaImage, imageops};
 
 /// `src` edited by `stack`; no bigger than `max_side` on its longer side if given.
 pub fn render(src: &RgbaImage, stack: &EditStack, max_side: Option<u32>) -> RgbaImage {
+    rendered(src, stack, max_side, false)
+}
+
+/// `src` edited by `stack`, to be shown while it is edited: straightening and the other warps don't change its size (a
+/// pixel more or less at each of a slider's values would make it tremble).
+pub fn preview(src: &RgbaImage, stack: &EditStack) -> RgbaImage {
+    rendered(src, stack, None, true)
+}
+
+fn rendered(src: &RgbaImage, stack: &EditStack, max_side: Option<u32>, same_size: bool) -> RgbaImage {
     let beautified;
     let src = if stack.beauty.is_identity() {
         src
@@ -40,7 +50,7 @@ pub fn render(src: &RgbaImage, stack: &EditStack, max_side: Option<u32>) -> Rgba
         beautified = beauty::apply(src, &stack.beauty);
         &beautified
     };
-    let mut img = if stack.has_geometry() { geometry::apply(src, stack) } else { src.clone() };
+    let mut img = if stack.has_geometry() { geometry::apply(src, stack, same_size) } else { src.clone() };
     if let Some(max) = max_side {
         let (w, h) = img.dimensions();
         if w.max(h) > max {

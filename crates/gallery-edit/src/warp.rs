@@ -3,7 +3,7 @@
 //! the biggest rectangle of the picture's shape inside it, so no empty edge shows.
 
 use crate::EditStack;
-use crate::geometry::{bilinear, straighten_scale};
+use crate::geometry::{sample, straighten_scale};
 use image::RgbaImage;
 use rayon::prelude::*;
 
@@ -13,6 +13,8 @@ type P = (f32, f32);
 const TILT: f32 = 30.0;
 /// What a full bend does at the picture's corners.
 const BEND: f32 = 0.25;
+/// How hard the kept rectangle is drawn to the picture's middle.
+const HOME: f64 = 2.0;
 /// How much bigger than the picture [`whole`] is, so corners pulled out still show.
 pub const ROOM: f32 = 1.6;
 
@@ -43,15 +45,17 @@ fn quad(s: &EditStack, w: f32, h: f32) -> [P; 4] {
         let (x, y) = ((x + dir.0 * back) * near, (y + dir.1 * back) * near);
         (x * cs - y * sn, x * sn + y * cs)
     });
-    // corners pulled too far for the turn they got later are let back
-    let mut k = 1.0;
-    loop {
-        let q = [0, 1, 2, 3].map(|i| (turned[i].0 + s.free[i].0 * w * k, turned[i].1 + s.free[i].1 * h * k));
-        if k < 0.01 || sound(&q, w, h) {
-            return q;
-        }
-        k *= 0.8;
+    // corners pulled too far for the turn they got later are let back, only as far as it takes
+    let pulled = |k: f32| [0, 1, 2, 3].map(|i| (turned[i].0 + s.free[i].0 * w * k, turned[i].1 + s.free[i].1 * h * k));
+    if sound(&pulled(1.0), w, h) {
+        return pulled(1.0);
     }
+    let (mut lo, mut hi) = (0.0, 1.0);
+    for _ in 0..20 {
+        let mid = (lo + hi) / 2.0;
+        if sound(&pulled(mid), w, h) { lo = mid } else { hi = mid }
+    }
+    pulled(lo)
 }
 
 type M = [f32; 9];
@@ -126,35 +130,57 @@ impl Warp {
             })
         };
         let (mut lo, mut hi) = (0.0, 3.0);
-        for _ in 0..16 {
+        for _ in 0..22 {
             let mid = (lo + hi) / 2.0;
             if inside(mid) { lo = mid } else { hi = mid }
         }
         lo
     }
 
+    /// The middle of the rectangle kept: where the biggest one is, but drawn to the picture's own middle the harder the
+    /// farther it is. (The biggest one alone jumps from side to side as a slider moves: where two edges lie nearly along
+    /// each other, many places are nearly as good. This way there is one best place, and it moves evenly.)
+    fn middle(&self) -> P {
+        let home = project(&self.to, (0.5, 0.5)).unwrap_or_default();
+        let (w, h) = (self.w as f64, self.h as f64);
+        let home = (home.0 as f64, home.1 as f64);
+        // each edge of the picture: how big a rectangle round a point may be before it gets there
+        let edges = [0, 1, 2, 3].map(|i| {
+            let (a, b) = (self.quad[i], self.quad[(i + 1) % 4]);
+            let n = (-(b.1 as f64 - a.1 as f64), b.0 as f64 - a.0 as f64); // (inwards)
+            let reach = ((n.0 * w).abs() + (n.1 * h).abs()) / 2.0;
+            (n.0 / reach, n.1 / reach, -(n.0 * a.0 as f64 + n.1 * a.1 as f64) / reach)
+        });
+        let far = w * w + h * h;
+        let good = |x: f64, y: f64| {
+            let size = edges.iter().map(|e| e.0 * x + e.1 * y + e.2).fold(f64::MAX, f64::min);
+            size - HOME * ((x - home.0).powi(2) + (y - home.1).powi(2)) / far
+        };
+        // (one hill: closed in on from both sides, along each row and over the rows)
+        let top = |from: f64, half: f64, f: &dyn Fn(f64) -> f64| {
+            let (mut lo, mut hi) = (from - half, from + half);
+            for _ in 0..44 {
+                let third = (hi - lo) / 3.0;
+                if f(lo + third) < f(hi - third) { lo += third } else { hi -= third }
+            }
+            (lo + hi) / 2.0
+        };
+        let row = |y: f64| top(home.0, w, &|x| good(x, y));
+        let y = top(home.1, h, &|y| good(row(y), y));
+        (row(y) as f32, y as f32)
+    }
+
     /// The rectangle kept: its middle and its scale.
     fn frame(&self) -> (P, f32) {
-        let mut c = project(&self.to, (0.5, 0.5)).unwrap_or_default();
-        let mut best = self.scale_at(c);
-        let mut step = self.w.min(self.h) / 8.0;
-        while step > self.w.min(self.h) / 1000.0 {
-            let d = step * 0.7;
-            let next = [(step, 0.0), (-step, 0.0), (0.0, step), (0.0, -step), (d, d), (d, -d), (-d, d), (-d, -d)]
-                .map(|(x, y)| (c.0 + x, c.1 + y))
-                .map(|p| (p, self.scale_at(p)))
-                .into_iter()
-                .max_by(|a, b| a.1.total_cmp(&b.1))
-                .unwrap();
-            if next.1 > best + 1e-4 { (c, best) = next } else { step /= 2.0 }
-        }
-        (c, best.max(0.02))
+        let c = self.middle();
+        (c, self.scale_at(c).max(0.02))
     }
 
     /// `ow` × `oh` pixels round `c`, `zoom` of the picture's pixels each; what is off the picture see-through if
     /// `clear`, else its edge.
     fn draw(&self, src: &RgbaImage, (ow, oh): (u32, u32), c: P, zoom: f32, clear: bool) -> RgbaImage {
         let mut out = RgbaImage::new(ow, oh);
+        let size = (src.width() as usize, src.height() as usize);
         out.par_chunks_mut(ow as usize * 4).enumerate().for_each(|(y, row)| {
             for x in 0..ow as usize {
                 let p = (c.0 + (x as f32 + 0.5 - ow as f32 / 2.0) * zoom, c.1 + (y as f32 + 0.5 - oh as f32 / 2.0) * zoom);
@@ -162,24 +188,22 @@ impl Warp {
                 if clear && !((0.0..=1.0).contains(&u) && (0.0..=1.0).contains(&v)) {
                     continue;
                 }
-                let q = bilinear(src, u * self.w - 0.5, v * self.h - 0.5);
-                for i in 0..4 {
-                    row[x * 4 + i] = q[i].round().clamp(0.0, 255.0) as u8;
-                }
+                row[x * 4..x * 4 + 4].copy_from_slice(&sample(src, size, u * self.w - 0.5, v * self.h - 0.5));
             }
         });
         out
     }
 }
 
-/// `src` (turned and flipped already) warped as `s` says, cut to what is all picture.
-pub(crate) fn apply(src: &RgbaImage, s: &EditStack) -> RgbaImage {
+/// `src` (turned and flipped already) warped as `s` says, cut to what is all picture; `same_size`: in as many pixels as
+/// `src`, however much is cut (a preview that keeps its size as a slider moves).
+pub(crate) fn apply(src: &RgbaImage, s: &EditStack, same_size: bool) -> RgbaImage {
     let (w, h) = (src.width() as f32, src.height() as f32);
     let warp = Warp::new(s, w, h);
     let only_turned = s.tilt == (0.0, 0.0) && s.bend == 0.0 && s.free == [(0.0, 0.0); 4];
     let (c, scale) = if only_turned { ((0.0, 0.0), straighten_scale(w, h, s.straighten.clamp(-45.0, 45.0))) } else { warp.frame() };
     // (corners pulled out would make a picture of more pixels than there are)
-    let out = scale.min(1.0);
+    let out = if same_size { 1.0 } else { scale.min(1.0) };
     let size = (((w * out).floor() as u32).max(1), ((h * out).floor() as u32).max(1));
     warp.draw(src, size, c, scale / out, false)
 }
@@ -224,6 +248,16 @@ mod tests {
     use crate::render;
     use image::Rgba;
 
+    #[test]
+    fn whole_number_sampling_is_the_same() {
+        let src = RgbaImage::from_fn(9, 7, |x, y| Rgba([(x * 31 % 256) as u8, (y * 41 % 256) as u8, ((x * 67 + y * 91) % 256) as u8, (255 - x * y) as u8]));
+        for i in 0..4000 {
+            let (x, y) = ((i % 83) as f32 * 0.137 - 1.0, (i / 83) as f32 * 0.183 - 1.0);
+            let (a, b) = (crate::geometry::bilinear(&src, x, y), sample(&src, (9, 7), x, y));
+            assert!((0..4).all(|c| (a[c] - b[c] as f32).abs() <= 2.0), "{x} {y}: {a:?} {b:?}");
+        }
+    }
+
     fn all_picture(img: &RgbaImage) -> bool {
         img.pixels().all(|p| p[3] == 255)
     }
@@ -254,6 +288,42 @@ mod tests {
         }
     }
 
+    /// How unevenly the kept rectangle moves as a tool's slider goes through its values (pixels of a 1600 × 1200
+    /// picture: the middle's, then the half width's), and the smallest scale kept on the way.
+    fn unsteady(at: impl Fn(f32) -> EditStack) -> (f32, f32, f32) {
+        let (w, h) = (1600.0, 1200.0);
+        let f: Vec<_> = (-80..=80).map(|i| Warp::new(&at(i as f32 / 100.0), w, h).frame()).collect();
+        let mut off = (0.0f32, 0.0f32);
+        for v in f.windows(3) {
+            let bend = |a: f32, b: f32, c: f32| (a - 2.0 * b + c).abs();
+            off.0 = off.0.max(bend(v[0].0.0, v[1].0.0, v[2].0.0)).max(bend(v[0].0.1, v[1].0.1, v[2].0.1));
+            off.1 = off.1.max(bend(v[0].1, v[1].1, v[2].1) * w / 2.0);
+        }
+        (off.0, off.1, f.iter().map(|f| f.1).fold(9.0, f32::min))
+    }
+
+    #[test]
+    fn two_tools_together_move_the_picture_steadily() {
+        let d = EditStack::default;
+        let turned = EditStack { straighten: 10.0, ..d() };
+        let tilted = EditStack { tilt: (0.4, 0.0), ..d() };
+        let pulled = EditStack { free: [(0.1, 0.05), (0.0, 0.0), (0.0, -0.1), (0.0, 0.0)], ..d() };
+        let bent = EditStack { bend: 0.5, ..d() };
+        for (name, s) in [("plain", d()), ("turned", turned), ("tilted", tilted), ("pulled", pulled), ("bent", bent)] {
+            for (tool, u) in [
+                ("turn", unsteady(|v| EditStack { straighten: v * 45.0, ..s.clone() })),
+                ("across", unsteady(|v| EditStack { tilt: (v, s.tilt.1), ..s.clone() })),
+                ("down", unsteady(|v| EditStack { tilt: (s.tilt.0, v), ..s.clone() })),
+                ("bend", unsteady(|v| EditStack { bend: v, ..s.clone() })),
+                ("corner", unsteady(|v| EditStack { free: [s.free[0], (v * 0.3, v * 0.2), s.free[2], s.free[3]], ..s.clone() })),
+            ] {
+                // (a change of direction is a few pixels, once; a jump to another place was up to 290)
+                assert!(u.0 < 16.0 && u.1 < 20.0, "{name} {tool}: {u:?}");
+                assert!(u.2 > 0.54, "{name} {tool}: {u:?}");
+            }
+        }
+    }
+
     #[test]
     fn turning_and_mirroring_take_the_warp_along() {
         let src = RgbaImage::from_fn(120, 80, |x, y| Rgba([(x * 2) as u8, (y * 3) as u8, 90, 255]));
@@ -276,6 +346,15 @@ mod tests {
         let mut f = s.clone();
         f.mirror();
         assert!(off(&image::imageops::flip_horizontal(&shown), &render(&src, &f, None)) <= 8);
+        let mut d = s.clone();
+        d.mirror_down();
+        assert!(off(&image::imageops::flip_vertical(&shown), &render(&src, &d, None)) <= 8);
+        // a turned and cropped one too
+        let mut d = t.clone();
+        d.crop = Some(crate::Rect01 { x: 0.1, y: 0.2, w: 0.5, h: 0.4 });
+        let cropped = render(&src, &d, None);
+        d.mirror_down();
+        assert!(off(&image::imageops::flip_vertical(&cropped), &render(&src, &d, None)) <= 8);
         // a mirrored picture turns the same way as any other
         let mirrored = render(&src, &f, None);
         f.turn();

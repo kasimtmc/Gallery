@@ -26,7 +26,7 @@ pub mod tint {
 }
 
 /// A tool, shaped as a filter's sample: its icon (in `color`) in a 64 dp box, its name under it; `selected` a ring of
-/// the accent, `enabled` false dimmed, `marked` (in use) a dot in the box's corner.
+/// the accent, `enabled` false dimmed, `marked` (in use) a dot in the box's corner, `icon_turn` its icon turned (degrees).
 #[kompozable]
 pub fn ToolTile(
     icon: ImageVector,
@@ -36,6 +36,7 @@ pub fn ToolTile(
     #[default(false)] selected: bool,
     #[default(true)] enabled: bool,
     #[default(false)] marked: bool,
+    #[default(0.0)] icon_turn: f32,
 ) {
     let shape = RoundedCornerShape(12.dp());
     let mut b = Modifier.size(64.dp()).clip(shape.clone()).background(if selected { TILE_ON } else { TILE });
@@ -52,7 +53,7 @@ pub fn ToolTile(
                 modifier = b.clone(),
                 content_alignment = Alignment::Center,
                 content = move || {
-                    VectorIcon(icon.clone(), None, tint = color.copy(alpha = alpha), modifier = Modifier.size(26.dp()));
+                    VectorIcon(icon.clone(), None, tint = color.copy(alpha = alpha), modifier = Modifier.size(26.dp()).rotate(icon_turn));
                     // (a tool in use: a dot in its corner)
                     if marked {
                         Box(

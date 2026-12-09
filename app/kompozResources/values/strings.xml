@@ -107,7 +107,8 @@
     <string name="discard">Discard</string>
     <string name="keep_editing">Keep editing</string>
     <string name="rotate">Rotate</string>
-    <string name="flip">Flip</string>
+    <string name="flip_horizontal">Flip horizontal</string>
+    <string name="flip_vertical">Flip vertical</string>
     <string name="straighten">Straighten</string>
     <string name="reset">Reset</string>
     <string name="ratio_free">Free</string>

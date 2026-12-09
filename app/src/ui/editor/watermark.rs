@@ -65,7 +65,7 @@ pub const PREVIEW_LAYER_SIDE: u32 = 1600;
 /// The picture with its layers and watermark, fitted in the space it is given.
 #[kompozable]
 pub fn PicturePreview(img: Arc<RgbaImage>, wm: Option<Watermark>, layers: Vec<Layer>, strokes: Vec<gallery_edit::markup::Stroke>, ctx: Ctx) {
-    let scene = remember_keyed(Arc::as_ptr(&img) as usize, || Scene::of(&img));
+    let scene = remember_keyed(super::Same(img.clone()), || Scene::of(&img));
     let Some(scene) = scene else { return };
     let lines = wm.as_ref().map(|w| ctx.lines(&w.settings)).unwrap_or_default();
     let _ = crate::layers::version(); // (drawn again as the layers' pictures come in)

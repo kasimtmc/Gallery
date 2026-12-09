@@ -300,4 +300,17 @@ impl EditStack {
             c.x = 1.0 - c.x - c.w;
         }
     }
+
+    /// What is shown upside down, left staying left (mirrored and turned halfway round).
+    pub fn mirror_down(&mut self) {
+        self.flip_h = !self.flip_h;
+        self.quarter_turns = (self.quarter_turns + 2) % 4;
+        self.straighten = -self.straighten;
+        self.tilt.1 = -self.tilt.1;
+        let f = self.free.map(|(x, y)| (x, -y));
+        self.free = [f[3], f[2], f[1], f[0]];
+        if let Some(c) = &mut self.crop {
+            c.y = 1.0 - c.y - c.h;
+        }
+    }
 }

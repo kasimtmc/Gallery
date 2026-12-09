@@ -1,5 +1,5 @@
-//! The Crop tab: the frame over the whole picture with its four corner handles, the ratios, straighten, perspective,
-//! bend, the picture's own corners pulled freely, turn, flip.
+//! The Crop tab: the frame over the whole picture with its four corner handles, the ratios, turn, flips, straighten,
+//! perspective, bend, the picture's own corners pulled freely.
 
 use crate::Res;
 use gallery_edit::{Corner, EditStack, History, Rect01, centered_crop, move_corner, move_crop, warp};
@@ -48,8 +48,8 @@ pub enum CropTool {
 }
 
 impl CropTool {
-    const ALL: [CropTool; 6] =
-        [CropTool::Ratio, CropTool::Straighten, CropTool::Horizontal, CropTool::Vertical, CropTool::Bend, CropTool::Free];
+    /// All but the ratio (the turns and flips lie between it and them).
+    const BENDING: [CropTool; 5] = [CropTool::Straighten, CropTool::Horizontal, CropTool::Vertical, CropTool::Bend, CropTool::Free];
 
     fn label(self) -> StringResource {
         match self {
@@ -346,7 +346,7 @@ pub fn CropTools(history: MutableState<History>, ui: CropUi, source: Option<(u32
             );
             let (history, ui, s) = (history.clone(), ui.clone(), s.clone());
             super::tiles::TileRow(std::rc::Rc::new(move |this: &mut LazyListScope| {
-                for x in CropTool::ALL {
+                let tile = |this: &mut LazyListScope, x: CropTool| {
                     let (chosen, used) = (ui.tool.clone(), x.used(&s));
                     this.item(content = move || {
                         let t = chosen.clone();
@@ -359,38 +359,47 @@ pub fn CropTools(history: MutableState<History>, ui: CropUi, source: Option<(u32
                             marked = used,
                         );
                     });
-                }
-                let (a, b, c, u1, u2) = (history.clone(), history.clone(), history.clone(), ui.clone(), ui.clone());
+                };
+                tile(this, CropTool::Ratio);
+                let (h, u) = (history.clone(), ui.clone());
                 this.item(content = move || {
-                    let (a, u) = (a.clone(), u1.clone());
+                    let (h, u) = (h.clone(), u.clone());
                     super::tiles::ToolTile(
                         Icons::Filled::Rotate90DegreesCw(),
                         string_resource(Res::string::rotate()),
                         Color::White,
                         std::rc::Rc::new(move || {
                             u.free_ratio();
-                            edit(&a, |st| st.turn())
+                            edit(&h, |st| st.turn())
                         }),
                     );
                 });
+                for down in [false, true] {
+                    let h = history.clone();
+                    this.item(content = move || {
+                        let h = h.clone();
+                        super::tiles::ToolTile(
+                            Icons::Filled::Flip(),
+                            string_resource(if down { Res::string::flip_vertical() } else { Res::string::flip_horizontal() }),
+                            Color::White,
+                            std::rc::Rc::new(move || edit(&h, |st| if down { st.mirror_down() } else { st.mirror() })),
+                            icon_turn = if down { 90.0 } else { 0.0 },
+                        );
+                    });
+                }
+                for x in CropTool::BENDING {
+                    tile(this, x);
+                }
+                let (h, u) = (history.clone(), ui.clone());
                 this.item(content = move || {
-                    let b = b.clone();
-                    super::tiles::ToolTile(
-                        Icons::Filled::Flip(),
-                        string_resource(Res::string::flip()),
-                        Color::White,
-                        std::rc::Rc::new(move || edit(&b, |st| st.mirror())),
-                    );
-                });
-                this.item(content = move || {
-                    let (c, u) = (c.clone(), u2.clone());
+                    let (h, u) = (h.clone(), u.clone());
                     super::tiles::ToolTile(
                         Icons::Filled::Restore(),
                         string_resource(Res::string::reset()),
                         Color::White,
                         std::rc::Rc::new(move || {
                             u.free_ratio();
-                            edit(&c, |st| *st = st.flat())
+                            edit(&h, |st| *st = st.flat())
                         }),
                     );
                 });

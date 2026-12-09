@@ -23,6 +23,7 @@ use gallery_edit::{EditStack, History, export_image, load_oriented, render};
 use gallery_index::MediaItem;
 use ::image::RgbaImage;
 use kompoz::prelude::*;
+use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -71,6 +72,16 @@ impl Bases {
         self.full.push(Arc::new(img));
         self.previews.push(Arc::new(preview));
         (self.full.len() - 1) as u32
+    }
+}
+
+/// A picture as a key: the very same one (kept by the key, so that no other comes to be where it was in memory).
+#[derive(Clone)]
+struct Same(Arc<RgbaImage>);
+
+impl PartialEq for Same {
+    fn eq(&self, o: &Same) -> bool {
+        Arc::ptr_eq(&self.0, &o.0)
     }
 }
 
@@ -150,16 +161,34 @@ pub fn Editor(item: MediaItem, items: Arc<[MediaItem]>, on_close: Rc<dyn Fn()>) 
     let whole = tab.get() == Tab::Crop && crop_ui.tool.get() == crop::CropTool::Free;
     let rendered_whole = remember(|| mutable_state_of(false));
     let src_key = source.as_ref().map_or(0, |s| Arc::as_ptr(s) as usize);
-    LaunchedEffect((src_key, shown.clone(), whole), async {
+    // (what the app draws over the picture isn't rendered)
+    let stack = EditStack { layers: Vec::new(), strokes: Vec::new(), watermark: None, ..shown.clone() };
+    // One render at a time, then the newest asked for meanwhile: a slider on the move shows as many of its values as
+    // there is time for (a render dropped for each new value would never be done).
+    let wanted = remember(|| Rc::new(RefCell::new(None::<(Arc<RgbaImage>, EditStack, bool)>)));
+    let rendering = remember(|| Rc::new(Cell::new(false)));
+    LaunchedEffect((src_key, stack.clone(), whole), async {
         let Some(src) = source.clone() else { return };
-        delay(30).await; // (a burst of slider moves renders once)
-        let stack = shown.clone();
-        let out = with_context_background(Dispatchers::IO, move || async move {
-            Arc::new(if whole { gallery_edit::warp::whole(&render(&src, &stack.flat(), None), &stack) } else { render(&src, &stack, None) })
-        })
-        .await;
-        rendered.set(Some(out));
-        rendered_whole.set(whole);
+        *wanted.borrow_mut() = Some((src, stack.clone(), whole));
+        if rendering.replace(true) {
+            return;
+        }
+        let (wanted, rendering, rendered, rendered_whole) = (wanted.clone(), rendering.clone(), rendered.clone(), rendered_whole.clone());
+        page_scope.launch(async move {
+            loop {
+                let next = wanted.borrow_mut().take();
+                let Some((src, stack, whole)) = next else { break };
+                let t = std::time::Instant::now();
+                let out = with_context_background(Dispatchers::IO, move || async move {
+                    Arc::new(if whole { gallery_edit::warp::whole(&render(&src, &stack.flat(), None), &stack) } else { gallery_edit::preview(&src, &stack) })
+                })
+                .await;
+                crate::perf::took("an edit's preview", t);
+                rendered.set(Some(out));
+                rendered_whole.set(whole);
+            }
+            rendering.set(false);
+        });
     });
     let close = on_close.clone();
     let ask = asking_discard.clone();
@@ -370,7 +399,7 @@ pub fn Editor(item: MediaItem, items: Arc<[MediaItem]>, on_close: Rc<dyn Fn()>) 
 /// The picture, its pixels handed to the renderer once per render.
 #[kompozable]
 fn Preview(img: Arc<RgbaImage>) {
-    let bitmap = remember_keyed(Arc::as_ptr(&img) as usize, || {
+    let bitmap = remember_keyed(Same(img.clone()), || {
         ImageBitmap::from_pixels(img.width() as i32, img.height() as i32, img.as_raw().clone())
     });
     if let Some(bitmap) = bitmap {

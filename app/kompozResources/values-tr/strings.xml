@@ -106,7 +106,8 @@
     <string name="discard">At</string>
     <string name="keep_editing">Düzenlemeye devam et</string>
     <string name="rotate">Döndür</string>
-    <string name="flip">Çevir</string>
+    <string name="flip_horizontal">Yatay çevir</string>
+    <string name="flip_vertical">Dikey çevir</string>
     <string name="straighten">Düzleştir</string>
     <string name="reset">Sıfırla</string>
     <string name="ratio_free">Serbest</string>
