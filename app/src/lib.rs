@@ -40,8 +40,8 @@ pub fn App() {
         settings::Theme::Dark => true,
     };
     let scheme = match (s.system_colors, dark) {
-        (true, true) => dynamic_dark_color_scheme(),
-        (true, false) => dynamic_light_color_scheme(),
+        (true, true) => wallpaper_dark_color_scheme(),
+        (true, false) => wallpaper_light_color_scheme(),
         (false, true) => dark_color_scheme(),
         (false, false) => light_color_scheme(),
     };

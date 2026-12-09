@@ -146,7 +146,7 @@ EditStack ──render()──▶ RgbaImage ──KompozR draws over it──▶
   but four to five times slower, nllb-clip is non-commercial.
 - **Opening from other apps:** `ACTION_VIEW` for `image/*` and `video/*`. A photo found in MediaStore opens in the
   normal viewer, otherwise in a single viewer; a video opens in Gallery's player.
-- **Settings:** theme (automatic, light, dark) and the system's dynamic colours (from the wallpaper). The editor, the
+- **Settings:** theme (automatic, light, dark) and system colours, which KompozR makes from the wallpaper's main colours (not Android's own palette). The editor, the
   player and the collage screen are always dark: colours are judged better on dark.
 
 ### Hidden albums

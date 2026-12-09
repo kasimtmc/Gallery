@@ -190,9 +190,9 @@ pub fn get() -> Settings {
 }
 
 /// The dark scheme of the screens that are always dark (the player, the editors, the collage): the system's colours'
-/// dark one when they are on, else Material's.
+/// dark one (KompozR's, made from the wallpaper) when they are on, else Material's.
 pub fn dark_scheme() -> ColorScheme {
-    if get().system_colors { dynamic_dark_color_scheme() } else { dark_color_scheme() }
+    if get().system_colors { wallpaper_dark_color_scheme() } else { dark_color_scheme() }
 }
 
 /// Changes the settings, kept at once.
