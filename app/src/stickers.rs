@@ -1,4 +1,4 @@
-//! Sticker packs (emoji sets of others, under their licences): their list from the gallery-stickers repository,
+//! Sticker and emoji packs (sets of others, under their licences): their list from the gallery-stickers repository,
 //! each downloaded when the user asks, unpacked into the app's data (a WebP a sticker, with its name and group).
 //! A pack's file: `PLYGSTK1`, a little-endian u32, that much JSON (its items: file, name, group, offset, length),
 //! then their data (scripts/build-sticker-packs.py makes them).
@@ -11,9 +11,24 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 const BASE: &str = "https://github.com/kasimtmc/gallery-stickers/releases/latest/download";
 
+/// What a pack holds: emoji (shown under Emoji) or stickers. A pack that doesn't say is an emoji set (the first
+/// packs were all emoji).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Emoji,
+    Sticker,
+}
+
+impl Kind {
+    fn of(v: Option<&serde_json::Value>) -> Kind {
+        if v.and_then(|k| k.as_str()) == Some("sticker") { Kind::Sticker } else { Kind::Emoji }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Pack {
     pub id: String,
+    pub kind: Kind,
     pub name: String,
     pub author: String,
     pub license: String,
@@ -84,6 +99,7 @@ fn parse_list(text: &str) -> Option<Vec<Pack>> {
                 let s = |k: &str| p.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
                 Some(Pack {
                     id: p.get("id")?.as_str()?.to_string(),
+                    kind: Kind::of(p.get("kind")),
                     name: s("name"),
                     author: s("author"),
                     license: s("license"),
@@ -117,17 +133,25 @@ pub fn get_state(id: &str) -> Get {
     state().gets.lock().unwrap().get(id).copied().unwrap_or(Get::No)
 }
 
-/// The downloaded packs' ids.
-pub fn downloaded() -> Vec<String> {
+/// The downloaded packs' ids of a kind.
+pub fn downloaded(kind: Kind) -> Vec<String> {
     let mut v: Vec<String> = std::fs::read_dir(dir())
         .into_iter()
         .flatten()
         .flatten()
         .filter(|e| e.path().join("index.json").exists())
         .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|id| kind_of(id) == kind)
         .collect();
     v.sort();
     v
+}
+
+/// A downloaded pack's kind.
+fn kind_of(id: &str) -> Kind {
+    let text = std::fs::read_to_string(dir().join(id).join("index.json")).unwrap_or_default();
+    let v: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
+    Kind::of(v.get("kind"))
 }
 
 fn bump(s: &State) {
@@ -161,7 +185,7 @@ fn unpack(data: &[u8], to: &std::path::Path) -> bool {
         }
         index.push(serde_json::json!({"f": f, "n": it.get("n"), "g": it.get("g")}));
     }
-    let meta = serde_json::json!({"name": v.get("name"), "author": v.get("author"), "license": v.get("license"), "home": v.get("home"), "items": index});
+    let meta = serde_json::json!({"kind": v.get("kind"), "name": v.get("name"), "author": v.get("author"), "license": v.get("license"), "home": v.get("home"), "items": index});
     std::fs::write(to.join("index.json"), meta.to_string()).is_ok()
 }
 

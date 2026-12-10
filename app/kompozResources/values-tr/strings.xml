@@ -285,6 +285,7 @@
     <string name="tab_layers">Katmanlar</string>
     <string name="layer_photo">Fotoğraf</string>
     <string name="layer_sticker">Çıkartma</string>
+    <string name="layer_edge">Çıkartma kenarı</string>
     <string name="layer_emoji">Emoji</string>
     <string name="layer_cutout">Kesip ekle</string>
     <string name="layer_text">Yazı</string>
@@ -313,6 +314,9 @@
     <string name="sticker_search">Çıkartma ara</string>
     <string name="sticker_list_failed">Paket listesi alınamadı</string>
     <string name="sticker_retry">Yeniden dene</string>
+    <string name="sticker_none">Burada henüz paket yok</string>
+    <string name="emoji_system">Sistem</string>
+    <string name="emoji_search">Emoji ara</string>
     <string name="sg_smileys">Yüzler</string>
     <string name="sg_people">İnsanlar</string>
     <string name="sg_animals">Hayvanlar ve doğa</string>

@@ -122,6 +122,9 @@ fn draw_layer(scope: &mut DrawScope, look: &Look, layer: &Layer, x: f32, y: f32,
     let alpha = layer.opacity.clamp(0.0, 1.0);
     let feathered = matches!(layer.content, Content::Photo { feather, .. } if feather > 0.0);
     scope.rotate_with(layer.turn, Offset::new(cx, cy), |s| {
+        if layer.edge {
+            edge(s, look, &layer.content, r, alpha);
+        }
         if layer.blend == Blend::Normal && !feathered {
             content(s, look, &layer.content, r, alpha);
             return;
@@ -139,6 +142,51 @@ fn draw_layer(scope: &mut DrawScope, look: &Look, layer: &Layer, x: f32, y: f32,
             });
         });
     });
+}
+
+/// A sticker's die-cut edge under its content in `r`: its outline grown by a share of its size, in white, over a
+/// light shadow a little below (a picture's by its see-through parts, a shape's by its path).
+fn edge(s: &mut DrawScope, look: &Look, content: &Content, r: Rect, alpha: f32) {
+    let (lw, lh) = (r.right - r.left, r.bottom - r.top);
+    let grow = lw.max(lh) * 0.05;
+    let shadow = Color::new(0.0, 0.0, 0.0, 0.22);
+    match content {
+        Content::Cutout { path } | Content::Photo { path, .. } => {
+            let Some(b) = (look.images)(path) else { return };
+            // the silhouette, tinted, laid round on three rings (thin parts are grown evenly too)
+            let silhouette = |s: &mut DrawScope, color: Color, dx: f32, dy: f32| {
+                for ring in [1.0, 0.66, 0.33] {
+                    for k in 0..24 {
+                        let a = k as f32 * std::f32::consts::TAU / 24.0;
+                        let (ox, oy) = (dx + grow * ring * a.cos(), dy + grow * ring * a.sin());
+                        named_args!(s.draw_image_rect(
+                            &b,
+                            dst_offset = IntOffset::new((r.left + ox).round() as i32, (r.top + oy).round() as i32),
+                            dst_size = IntSize::new(lw.round() as i32, lh.round() as i32),
+                            alpha = alpha,
+                            color_filter = Some(ColorFilter::tint(color, BlendMode::SrcIn)),
+                        ));
+                    }
+                }
+            };
+            silhouette(s, shadow, 0.0, grow * 0.5);
+            silhouette(s, Color::White, 0.0, 0.0);
+        }
+        Content::Shape { shape, .. } => {
+            let path = shapes::path(*shape);
+            // (the path is in a unit square: its stroke is scaled with it)
+            let width = 2.0 * grow / lw.max(1.0);
+            for (color, dy) in [(shadow, grow * 0.5), (Color::White, 0.0)] {
+                s.translate_with(r.left, r.top + dy, |s| {
+                    s.scale_with(lw, lh, Offset::Zero, |s| {
+                        named_args!(s.draw_path(&path, color, alpha = alpha, style = Stroke::new(width, 0.0, StrokeCap::Round, StrokeJoin::Round, None).into()));
+                        named_args!(s.draw_path(&path, color, alpha = alpha));
+                    });
+                });
+            }
+        }
+        _ => {}
+    }
 }
 
 /// A layer's content drawn in `r` (not turned: its scope is), at `alpha`.

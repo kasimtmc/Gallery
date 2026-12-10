@@ -285,7 +285,7 @@ shows that picture uncropped so touches land where they look.
 ### Layers
 
 `gallery-edit/src/layers.rs`, `app/src/layers`. Other photos blended in (normal, multiply, screen, overlay, soft
-light, lighten, darken, difference; edges faded by a radial mask), our own drawn shapes, emoji, sticker packs,
+light, lighten, darken, difference; edges faded by a radial mask), our own drawn shapes, emoji and emoji packs, sticker packs (with a white die-cut edge),
 cut-outs (the subject of a photo found by BiRefNet, cropped, kept in the app's data), and texts in any downloaded
 Google font, with a plate behind if wanted. Each is placed by its centre, width and turn as fractions of the picture.
 A tap chooses a layer, two fingers move, scale and turn it, a pause makes the gesture one undo step; a double tap on
@@ -356,10 +356,14 @@ when one of them is deleted. The models' screen lists what is on the phone and d
 
 ## Stickers
 
-Four third-party emoji sets (Fluent Emoji 3D, Twemoji, OpenMoji, Noto Emoji), packed by
-`scripts/build-sticker-packs.py` into one file each and downloaded on demand from
-[kasimtmc/gallery-stickers](https://github.com/kasimtmc/gallery-stickers) ([stickers.md](stickers.md)). A sticker put
-on a photo is copied out of its pack, so removing a pack leaves edits as they are.
+Two kinds of third-party packs, packed by `scripts/build-sticker-packs.py` into one file each and downloaded on
+demand from [kasimtmc/gallery-stickers](https://github.com/kasimtmc/gallery-stickers) ([stickers.md](stickers.md)):
+emoji sets (Fluent Emoji 3D, Twemoji, OpenMoji, Noto Emoji) under Emoji, beside the system's own, and real stickers
+(Clovlets, Sticker Library, Kenney's animals and emotes, all CC0) under Sticker, beside our shapes. The emoji sets
+used to be the stickers, and they looked like emoji, not stickers; a pack's list entry now says its kind, and one
+that doesn't is emoji. A sticker, our shapes and a cut-out get a white die-cut edge with a light shadow when put on a
+photo (the picture's silhouette laid round on three rings; a shape's path stroked), switched off in its panel. A
+sticker put on a photo is copied out of its pack, so removing a pack leaves edits as they are.
 
 ## Progress
 

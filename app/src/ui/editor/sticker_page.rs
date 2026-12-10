@@ -1,8 +1,9 @@
-//! The stickers' page: our shapes, each downloaded pack (its groups, a search by name), and the packs there are
-//! (downloaded when asked, removed, each with its author and licence).
+//! The stickers' page and the emoji page: our own (shapes; the system's emoji), each downloaded pack of that kind (its
+//! groups, a search by name), and the packs of that kind there are (downloaded when asked, removed, each with its
+//! author and licence).
 
 use crate::Res;
-use crate::stickers::{self, Get, List, Pack, Sticker};
+use crate::stickers::{self, Get, Kind, List, Pack, Sticker};
 use kompoz::prelude::*;
 use std::rc::Rc;
 
@@ -32,11 +33,12 @@ fn group_name(g: &str) -> String {
     string_resource(r)
 }
 
+/// The page of a kind: `ours` (named `ours_name`) first, then the downloaded packs of that kind, then the list.
 #[kompozable]
-pub fn StickerPage(on_shape: Rc<dyn Fn(u16)>, on_sticker: Rc<dyn Fn(String)>) {
+pub fn StickerPage(kind: Kind, ours_name: StringResource, ours: Rc<dyn Fn()>, on_sticker: Rc<dyn Fn(String)>) {
     let _ = stickers::version();
     let tab = remember(|| mutable_state_of(Tab::Ours));
-    let packs = stickers::downloaded();
+    let packs = stickers::downloaded(kind);
     Column(
         modifier = Modifier.fill_max_size(),
         content = move || {
@@ -47,7 +49,7 @@ pub fn StickerPage(on_shape: Rc<dyn Fn(u16)>, on_sticker: Rc<dyn Fn(String)>) {
                 modifier = Modifier.fill_max_width().horizontal_scroll(&remember_scroll_state()).padding_hv(12.dp(), 6.dp()),
                 horizontal_arrangement = Arrangement::spaced_by(8.dp()),
                 content = move || {
-                    let mut tabs = vec![(Tab::Ours, string_resource(Res::string::sticker_ours()))];
+                    let mut tabs = vec![(Tab::Ours, string_resource(ours_name.clone()))];
                     for id in &packs {
                         let name = stickers::credit(id).split(" · ").next().unwrap_or(id).to_string();
                         tabs.push((Tab::Pack(id.clone()), name));
@@ -61,9 +63,9 @@ pub fn StickerPage(on_shape: Rc<dyn Fn(u16)>, on_sticker: Rc<dyn Fn(String)>) {
                 },
             );
             match tab.get() {
-                Tab::Ours => super::layers::ShapeGrid(on_shape.clone()),
-                Tab::Pack(id) => PackGrid(id, on_sticker.clone()),
-                Tab::Packs => PackList(),
+                Tab::Ours => ours(),
+                Tab::Pack(id) => PackGrid(kind, id, on_sticker.clone()),
+                Tab::Packs => PackList(kind),
             }
         },
     );
@@ -71,7 +73,7 @@ pub fn StickerPage(on_shape: Rc<dyn Fn(u16)>, on_sticker: Rc<dyn Fn(String)>) {
 
 /// A downloaded pack's stickers: its groups as chips, a search by name, the grid; its credit under it.
 #[kompozable]
-fn PackGrid(id: String, on_sticker: Rc<dyn Fn(String)>) {
+fn PackGrid(kind: Kind, id: String, on_sticker: Rc<dyn Fn(String)>) {
     let all: Rc<Vec<Sticker>> = remember_keyed(id.clone(), || Rc::new(stickers::stickers(&id)));
     let groups: Rc<Vec<String>> = remember_keyed(id.clone(), || {
         let mut g: Vec<String> = Vec::new();
@@ -93,7 +95,9 @@ fn PackGrid(id: String, on_sticker: Rc<dyn Fn(String)>) {
                 q.get(),
                 move |v: String| q.set(v),
                 modifier = Modifier.fill_max_width().padding_hv(12.dp(), 2.dp()),
-                placeholder = Some(Rc::new(|| Text(string_resource(Res::string::sticker_search()))) as Rc<dyn Fn()>),
+                placeholder = Some(Rc::new(move || {
+                    Text(string_resource(if kind == Kind::Emoji { Res::string::emoji_search() } else { Res::string::sticker_search() }))
+                }) as Rc<dyn Fn()>),
                 leading_icon = Some(Rc::new(|| VectorIcon(Icons::Filled::Search(), None)) as Rc<dyn Fn()>),
                 single_line = true,
             );
@@ -148,9 +152,9 @@ fn PackGrid(id: String, on_sticker: Rc<dyn Fn(String)>) {
     );
 }
 
-/// The packs there are: each with its author, licence, size, and a button to download (or remove) it.
+/// The packs of a kind there are: each with its author, licence, size, and a button to download (or remove) it.
 #[kompozable]
-fn PackList() {
+fn PackList(kind: Kind) {
     let _ = stickers::version();
     match stickers::list() {
         List::Loading => Box(modifier = Modifier.fill_max_size(), content_alignment = Alignment::Center, content = || IndeterminateCircularProgressIndicator()),
@@ -159,11 +163,17 @@ fn PackList() {
             content_alignment = Alignment::Center,
             content = || Text(string_resource(Res::string::sticker_list_failed()), color = Color::White),
         ),
-        List::Ready(packs) => {
+        List::Ready(all) if !all.iter().any(|p| p.kind == kind) => Box(
+            modifier = Modifier.fill_max_size(),
+            content_alignment = Alignment::Center,
+            content = || Text(string_resource(Res::string::sticker_none()), color = Color::White.copy(alpha = 0.7)),
+        ),
+        List::Ready(all) => {
+            let packs: Vec<Pack> = all.iter().filter(|p| p.kind == kind).cloned().collect();
             LazyColumn(
                 modifier = Modifier.fill_max_size(),
                 content = move |this: &mut LazyListScope| {
-                    for p in packs.as_ref().clone() {
+                    for p in packs.clone() {
                         this.item(content = move || PackRow(p.clone()));
                     }
                 },

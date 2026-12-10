@@ -286,6 +286,7 @@
     <string name="tab_layers">Layers</string>
     <string name="layer_photo">Photo</string>
     <string name="layer_sticker">Sticker</string>
+    <string name="layer_edge">Sticker edge</string>
     <string name="layer_emoji">Emoji</string>
     <string name="layer_cutout">Cut out</string>
     <string name="layer_text">Text</string>
@@ -314,6 +315,9 @@
     <string name="sticker_search">Search stickers</string>
     <string name="sticker_list_failed">The packs couldn't be listed</string>
     <string name="sticker_retry">Try again</string>
+    <string name="sticker_none">No packs here yet</string>
+    <string name="emoji_system">System</string>
+    <string name="emoji_search">Search emoji</string>
     <string name="sg_smileys">Smileys</string>
     <string name="sg_people">People</string>
     <string name="sg_animals">Animals &amp; nature</string>

@@ -1,15 +1,19 @@
 #!/usr/bin/env python3
-"""Builds Gallery's sticker packs from their sources (see docs/stickers.md).
+"""Builds Sergi's emoji and sticker packs from their sources (see docs/stickers.md).
 
 Each pack becomes one file `<id>.stickers`: the magic `PLYGSTK1`, a little-endian u32 length, that many bytes of
-JSON (the pack's name, author, licence and its items: file, name, group, offset and length in the data), then the
-data: each sticker a 256 px WebP with its transparency. Beside them: `<id>-cover.webp` and `packs.json` (every pack:
-id, name, author, licence, how many, its size), uploaded as a release of the gallery-stickers repository.
+JSON (the pack's kind, name, author, licence and its items: file, name, group, offset and length in the data), then
+the data: each item a WebP with its transparency (256 px for emoji, 512 px for stickers). Beside them:
+`<id>-cover.webp` and `packs.json` (every pack: id, kind, name, author, licence, how many, its size), uploaded as a
+release of the gallery-stickers repository.
 
-    python3 -I scripts/build-sticker-packs.py SOURCES OUT
+    python3 -I scripts/build-sticker-packs.py SOURCES OUT [pack…]
 
-SOURCES holds noto/ (googlefonts/noto-emoji, 2D/png/512), twemoji/ (jdecked/twemoji, assets/svg), fluent/
-(microsoft/fluentui-emoji, assets/*), openmoji/ (openmoji-618x618-color.zip and openmoji.json).
+SOURCES holds, for the emoji: noto/ (googlefonts/noto-emoji, 2D/png/512), twemoji/ (jdecked/twemoji, assets/svg),
+fluent/ (microsoft/fluentui-emoji, assets/*), openmoji/ (openmoji-618x618-color.zip and openmoji.json); for the
+stickers: clovlets/ (Ken-pan/clovlets: manifest.json, webp/), sticker-library/ (SabrinaBedjera/sticker-library:
+sprites.json, sprites/), kenney-animals/ and kenney-emotes/ (PNGs cut from Kenney's vector sheets by
+scripts/cut-sprite-sheet.py).
 """
 
 import io
@@ -23,14 +27,18 @@ from pathlib import Path
 
 from PIL import Image
 
-SIDE = 256
+SIDE = {"emoji": 256, "sticker": 512}
 QUALITY = 80
 
 PACKS = {
-    "fluent": ("Fluent Emoji 3D", "Microsoft", "MIT", "https://github.com/microsoft/fluentui-emoji"),
-    "twemoji": ("Twemoji", "Twitter, jdecked", "CC BY 4.0", "https://github.com/jdecked/twemoji"),
-    "openmoji": ("OpenMoji", "HfG Schwäbisch Gmünd", "CC BY-SA 4.0", "https://openmoji.org"),
-    "noto": ("Noto Emoji", "Google", "Apache 2.0 / OFL 1.1", "https://github.com/googlefonts/noto-emoji"),
+    "fluent": ("emoji", "Fluent Emoji 3D", "Microsoft", "MIT", "https://github.com/microsoft/fluentui-emoji"),
+    "twemoji": ("emoji", "Twemoji", "Twitter, jdecked", "CC BY 4.0", "https://github.com/jdecked/twemoji"),
+    "openmoji": ("emoji", "OpenMoji", "HfG Schwäbisch Gmünd", "CC BY-SA 4.0", "https://openmoji.org"),
+    "noto": ("emoji", "Noto Emoji", "Google", "Apache 2.0 / OFL 1.1", "https://github.com/googlefonts/noto-emoji"),
+    "clovlets": ("sticker", "Clovlets", "Ken Pan", "CC0 1.0", "https://github.com/Ken-pan/clovlets"),
+    "sticker-library": ("sticker", "Sticker Library", "Sabrina Bedjera", "CC0 1.0", "https://github.com/SabrinaBedjera/sticker-library"),
+    "kenney-animals": ("sticker", "Animals", "Kenney", "CC0 1.0", "https://kenney.nl/assets/animal-pack-redux"),
+    "kenney-emotes": ("sticker", "Emotes", "Kenney", "CC0 1.0", "https://kenney.nl/assets/emotes-pack"),
 }
 
 
@@ -46,18 +54,21 @@ def names(openmoji_json):
     return out
 
 
-def webp(img):
+def webp(img, side):
     img = img.convert("RGBA")
-    img.thumbnail((SIDE, SIDE), Image.LANCZOS)
-    canvas = Image.new("RGBA", (SIDE, SIDE), (0, 0, 0, 0))
-    canvas.paste(img, ((SIDE - img.width) // 2, (SIDE - img.height) // 2))
+    box = img.getchannel("A").point(lambda a: 255 if a > 8 else 0).getbbox()
+    if box:
+        img = img.crop(box)  # (its see-through margins off: every item fills its square alike)
+    img.thumbnail((side, side), Image.LANCZOS)
+    canvas = Image.new("RGBA", (side, side), (0, 0, 0, 0))
+    canvas.paste(img, ((side - img.width) // 2, (side - img.height) // 2))
     buf = io.BytesIO()
     canvas.save(buf, "WEBP", quality=QUALITY, method=6)
     return buf.getvalue()
 
 
-def svg(path):
-    png = subprocess.run(["rsvg-convert", "-w", str(SIDE), "-h", str(SIDE), str(path)], capture_output=True, check=True).stdout
+def svg(path, side):
+    png = subprocess.run(["rsvg-convert", "-w", str(side), "-h", str(side), str(path)], capture_output=True, check=True).stdout
     return Image.open(io.BytesIO(png))
 
 
@@ -96,48 +107,74 @@ def fluent(src, meta):
         yield k, (name, group or info.get("group", "")), ("file", str(pics[0]))
 
 
-def convert(source):
-    """A source picture (a file, an SVG, PNG bytes) as a sticker's WebP; none if it can't be read."""
-    how, what = source
+def convert(job):
+    """A source picture (a file, an SVG, PNG bytes) as an item's WebP `side` px square; none if it can't be read."""
+    (how, what), side = job
     try:
         if how == "svg":
-            return webp(svg(what))
+            return webp(svg(what, side), side)
         if how == "bytes":
-            return webp(Image.open(io.BytesIO(what)))
-        return webp(Image.open(what))
+            return webp(Image.open(io.BytesIO(what)), side)
+        return webp(Image.open(what), side)
     except Exception as e:  # (a broken source picture: skipped)
         print(f"{what if how != 'bytes' else '?'}: {e}", file=sys.stderr)
         return None
 
 
 def build(pid, items, out):
-    name, author, licence, home = PACKS[pid]
+    kind, name, author, licence, home = PACKS[pid]
     entries, blob = [], bytearray()
     cover = None
     items = list(items)
     with ProcessPoolExecutor() as pool:
-        made = list(pool.map(convert, [src for _, _, src in items], chunksize=16))
+        made = list(pool.map(convert, [(src, SIDE[kind]) for _, _, src in items], chunksize=16))
     for (k, (label, group), _), data in zip(items, made):
         if data is None:
             continue
         cover = cover or data
         entries.append({"f": f"{k}.webp", "n": label, "g": group, "o": len(blob), "l": len(data)})
         blob += data
-    head = json.dumps({"id": pid, "name": name, "author": author, "license": licence, "home": home, "items": entries}, ensure_ascii=False).encode()
+    head = json.dumps({"id": pid, "kind": kind, "name": name, "author": author, "license": licence, "home": home, "items": entries}, ensure_ascii=False).encode()
     path = out / f"{pid}.stickers"
     path.write_bytes(b"PLYGSTK1" + struct.pack("<I", len(head)) + head + blob)
     if cover:
         (out / f"{pid}-cover.webp").write_bytes(cover)
     print(f"{pid}: {len(entries)} stickers, {path.stat().st_size / 1e6:.1f} MB")
-    return {"id": pid, "name": name, "author": author, "license": licence, "home": home, "count": len(entries), "bytes": path.stat().st_size}
+    return {"id": pid, "kind": kind, "name": name, "author": author, "license": licence, "home": home, "count": len(entries), "bytes": path.stat().st_size}
+
+
+def clovlets(src, meta):
+    for a in json.loads((src / "clovlets/manifest.json").read_text())["assets"]:
+        yield a["id"], (a.get("title", a["id"]), a.get("groupLabel", "")), ("file", str(src / "clovlets" / a["preview"]))
+
+
+def sticker_library(src, meta):
+    lib = json.loads((src / "sticker-library/sprites.json").read_text())
+    themes = {t["id"]: t["title"] for t in lib["themes"]}
+    for s in lib["sprites"]:
+        yield s["id"].replace("/", "-"), (s["name"], themes.get(s["theme"], s["theme"])), ("file", str(src / "sticker-library" / s["file"]))
+
+
+def cut(folder, prefix=""):
+    """Pictures cut from a sheet (scripts/cut-sprite-sheet.py), named by their files."""
+    def items(src, meta):
+        for p in sorted((src / folder).glob("*.png")):
+            name = p.stem[len(prefix):] if p.stem.startswith(prefix) else p.stem
+            if name.strip("_"):
+                yield name, (name.replace("face", "").replace("_", " ").strip().lower(), ""), ("file", str(p))
+    return items
 
 
 def main():
     src, out = Path(sys.argv[1]), Path(sys.argv[2])
     out.mkdir(parents=True, exist_ok=True)
-    meta = names(src / "openmoji/openmoji.json")
+    meta = names(src / "openmoji/openmoji.json") if (src / "openmoji/openmoji.json").exists() else {}
     only = sys.argv[3:] or list(PACKS)
-    sources = {"fluent": fluent, "twemoji": twemoji, "openmoji": openmoji, "noto": noto}
+    sources = {
+        "fluent": fluent, "twemoji": twemoji, "openmoji": openmoji, "noto": noto,
+        "clovlets": clovlets, "sticker-library": sticker_library,
+        "kenney-animals": cut("kenney-animals"), "kenney-emotes": cut("kenney-emotes", "emote_"),
+    }
     manifest_path = out / "packs.json"
     manifest = {p["id"]: p for p in json.loads(manifest_path.read_text())} if manifest_path.exists() else {}
     for pid in only:

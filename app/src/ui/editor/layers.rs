@@ -5,6 +5,7 @@
 use super::tiles::{TileRow, ToolTile, tint};
 use super::watermark::{Ctx, PREVIEW_LAYER_SIDE};
 use crate::Res;
+use crate::stickers::Kind;
 use crate::layers::{draw as ldraw, shapes};
 use crate::thumbs::{ThumbState, remember_thumbnail};
 use crate::watermark::draw::{fit, frame_of};
@@ -339,6 +340,15 @@ fn LayerPanel(history: MutableState<History>, ui: LayerUi, i: usize, layer: Laye
                     }
                 },
             );
+            // a sticker's white edge, on or off
+            if matches!(layer.content, Content::Shape { .. } | Content::Cutout { .. }) {
+                let (h, on) = (history.clone(), layer.edge);
+                FilterChip(
+                    selected = on,
+                    on_click = move || change(&h, i, false, |l| l.edge = !l.edge),
+                    label = || Text(string_resource(Res::string::layer_edge())),
+                );
+            }
             match layer.content.clone() {
                 Content::Photo { feather, .. } => {
                     Text(string_resource(Res::string::layer_feather()), color = Color::White, style = MaterialTheme::typography().label_large);
@@ -513,28 +523,47 @@ pub fn LayersPage(history: MutableState<History>, ui: LayerUi, items: Arc<[Media
                     })
                 }),
                 Page::Shapes => super::sticker_page::StickerPage(
+                    Kind::Sticker,
+                    Res::string::sticker_ours(),
                     {
                         let (h, ui) = (history.clone(), ui.clone());
-                        Rc::new(move |n: u16| {
-                            ui.page.set(Page::None);
-                            add(&h, &ui, Layer::new(Content::Shape { shape: n, color: 0xFFD7263D }, 0.25));
+                        Rc::new(move || {
+                            let (h, ui) = (h.clone(), ui.clone());
+                            ShapeGrid(Rc::new(move |n: u16| {
+                                ui.page.set(Page::None);
+                                add(&h, &ui, Layer::new(Content::Shape { shape: n, color: 0xFFD7263D }, 0.25).edged());
+                            }))
                         })
                     },
                     {
                         let (h, ui) = (history.clone(), ui.clone());
                         Rc::new(move |path: String| {
                             ui.page.set(Page::None);
-                            add(&h, &ui, Layer::new(Content::Cutout { path }, 0.28));
+                            add(&h, &ui, Layer::new(Content::Cutout { path }, 0.28).edged());
                         })
                     },
                 ),
-                Page::Emoji => EmojiGrid({
-                    let (h, ui) = (history.clone(), ui.clone());
-                    Rc::new(move |e: String| {
-                        ui.page.set(Page::None);
-                        add(&h, &ui, Layer::new(Content::Emoji(e), 0.22));
-                    })
-                }),
+                Page::Emoji => super::sticker_page::StickerPage(
+                    Kind::Emoji,
+                    Res::string::emoji_system(),
+                    {
+                        let (h, ui) = (history.clone(), ui.clone());
+                        Rc::new(move || {
+                            let (h, ui) = (h.clone(), ui.clone());
+                            EmojiGrid(Rc::new(move |e: String| {
+                                ui.page.set(Page::None);
+                                add(&h, &ui, Layer::new(Content::Emoji(e), 0.22));
+                            }))
+                        })
+                    },
+                    {
+                        let (h, ui) = (history.clone(), ui.clone());
+                        Rc::new(move |path: String| {
+                            ui.page.set(Page::None);
+                            add(&h, &ui, Layer::new(Content::Cutout { path }, 0.22));
+                        })
+                    },
+                ),
                 Page::Signature => super::signature::SignaturePage({
                     let (h, ui) = (history.clone(), ui.clone());
                     Rc::new(move |path: String| {
@@ -672,7 +701,7 @@ fn cut_out(scope: &CoroutineScope, history: &MutableState<History>, ui: &LayerUi
         .await;
         ui.busy.set(false);
         match made {
-            Some(path) => add(&h, &ui, Layer::new(Content::Cutout { path }, 0.45)),
+            Some(path) => add(&h, &ui, Layer::new(Content::Cutout { path }, 0.45).edged()),
             None => ui.error.set(Some(Res::string::layer_cutout_failed())),
         }
     });

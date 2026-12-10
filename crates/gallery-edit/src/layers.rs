@@ -59,12 +59,19 @@ pub struct Layer {
     pub opacity: f32,
     /// How it mixes with what is under it.
     pub blend: Blend,
+    /// A white die-cut edge round it, with a light shadow (a sticker's; shapes and pictures only).
+    pub edge: bool,
 }
 
 impl Layer {
     /// `content` in the middle, `width` of the picture wide.
     pub fn new(content: Content, width: f32) -> Layer {
-        Layer { content, x: 0.5, y: 0.5, width, turn: 0.0, opacity: 1.0, blend: Blend::Normal }
+        Layer { content, x: 0.5, y: 0.5, width, turn: 0.0, opacity: 1.0, blend: Blend::Normal, edge: false }
+    }
+
+    /// The same with a sticker's white edge.
+    pub fn edged(self) -> Layer {
+        Layer { edge: true, ..self }
     }
 
     /// Moved by (`dx`, `dy`) (fractions), its centre kept on the picture.
