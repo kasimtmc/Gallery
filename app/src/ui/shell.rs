@@ -156,6 +156,9 @@ pub fn Shell(library: Library, on_open: OnOpen) {
                             bottom = 96.dp(),
                             selecting = Some(selecting.clone()),
                         ));
+                        // the top frosted as the grid passes under it (as iOS's): blurred most at the edge, less
+                        // further down, the theme's surface fading out with it
+                        TopFrost();
                         // search, over the grid's top
                         let (search, settings) = (open_search.clone(), open_settings.clone());
                         Row(
@@ -257,6 +260,21 @@ fn GridHeader(tab: Tab, counts: (usize, usize)) {
                 modifier = Modifier.fill_max_width().padding_sides(top = 40.dp(), bottom = 8.dp()),
             );
         },
+    );
+}
+
+/// The frosted band over the home screen's top (the status bar and the buttons): what passes under it is blurred,
+/// progressively less towards its bottom, under a veil of the theme's surface that fades out the same way.
+#[kompozable]
+fn TopFrost() {
+    let surface = MaterialTheme::color_scheme().surface;
+    Box(
+        modifier = Modifier
+            .fill_max_width()
+            .blur_spec(BlurRadiusSpec::vertical_gradient(28.dp(), 0.dp()), blur_type = BlurType::Morph)
+            .background_brush_with(Brush::vertical_gradient(&[surface.copy(alpha = 0.85), surface.copy(alpha = 0.5), surface.copy(alpha = 0.0)], 0.0, f32::INFINITY, TileMode::Clamp), RectangleShape, 1.0)
+            .window_insets_padding(WindowInsets::status_bars())
+            .height(72.dp()),
     );
 }
 

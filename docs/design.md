@@ -125,6 +125,9 @@ EditStack ──render()──▶ RgbaImage ──KompozR draws over it──▶
 - **Grid** by day and month; a pinch changes the density (two steps, ×1.25 / ×0.8 gathered). Thumbnails are 256 px,
   512 px for the two biggest densities, made with `ContentResolver.loadThumbnail` (mpv for AVI, WMV and other videos
   the system can't read), cached on disk up to 500 MB, least recently used out first.
+- **Home screen's glass:** the tabs float in a frosted pill at the bottom, and the top (the status bar and the
+  buttons) is a frosted band the grid passes under, blurred most at the edge and less further down, as on iOS
+  (`ui/shell.rs`, KompozR's progressive blur behind it).
 - **Selection:** a long press starts it, a drag after it selects the run under the finger. The bar shares,
   favourites, trashes, restores, sends with AirLink and makes a collage (2–9 photos).
 - **Viewer:** one page per item; pinch and double-tap zoom; a drag down closes it (past a fifth of the height). A picture grows out of
