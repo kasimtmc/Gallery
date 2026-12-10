@@ -309,7 +309,7 @@
     <string name="blend_darken">Koyulaştır</string>
     <string name="blend_difference">Fark</string>
     <string name="done">Tamam</string>
-    <string name="sticker_ours">Bizimkiler</string>
+    <string name="sticker_ours">Varsayılan</string>
     <string name="sticker_packs">Paketler</string>
     <string name="sticker_search">Çıkartma ara</string>
     <string name="sticker_list_failed">Paket listesi alınamadı</string>

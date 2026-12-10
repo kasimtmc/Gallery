@@ -310,7 +310,7 @@
     <string name="blend_darken">Darken</string>
     <string name="blend_difference">Difference</string>
     <string name="done">Done</string>
-    <string name="sticker_ours">Ours</string>
+    <string name="sticker_ours">Default</string>
     <string name="sticker_packs">Packs</string>
     <string name="sticker_search">Search stickers</string>
     <string name="sticker_list_failed">The packs couldn't be listed</string>
