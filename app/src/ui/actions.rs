@@ -5,6 +5,7 @@ use crate::Res;
 use crate::platform::bridge;
 use gallery_index::MediaItem;
 use kompoz::prelude::*;
+use kompoz::ui::draw::BlurType;
 use std::rc::Rc;
 
 #[kompozable]
@@ -175,6 +176,8 @@ pub fn ViewerBar(
     Row(
         modifier = modifier
             .fill_max_width()
+            // (frosted: the picture behind it lightly blurred, the bar's own icons and text sharp over it)
+            .blur_spec(BlurRadiusSpec::uniform(16.dp()), blur_type = BlurType::Morph)
             .background(Color::Black.copy(alpha = 0.35))
             .window_insets_padding(WindowInsets::navigation_bars())
             .padding_hv(8.dp(), 10.dp()),

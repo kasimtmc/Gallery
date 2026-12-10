@@ -15,6 +15,7 @@ use crate::ui::info_sheet::InfoSheet;
 use crate::ui::labels::full_date;
 use gallery_index::{MediaItem, MediaKind, viewer_index_after_removal};
 use kompoz::prelude::*;
+use kompoz::ui::draw::BlurType;
 use kompoz::ui::draw::{ContentDrawScope, DrawScope};
 use kompoz::ui::layout::GraphicsLayerScope;
 use kompoz::coil::{ImageData, StateListener};
@@ -344,6 +345,8 @@ fn TopBar(item: Option<MediaItem>, on_back: Rc<dyn Fn()>) {
     Row(
         modifier = Modifier
             .fill_max_width()
+            // (frosted: the picture behind it lightly blurred, the bar's own icons and text sharp over it)
+            .blur_spec(BlurRadiusSpec::uniform(16.dp()), blur_type = BlurType::Morph)
             .background(Color::Black.copy(alpha = 0.35))
             .window_insets_padding(WindowInsets::status_bars())
             .padding_hv(8.dp(), 10.dp()),
