@@ -130,7 +130,8 @@ EditStack ──render()──▶ RgbaImage ──KompozR draws over it──▶
   (`ui/shell.rs`, KompozR's progressive blur behind it), fading out over a short fringe below the buttons. Behind
   everything, on the home screen and in albums, is the newest picture of what is shown, blurred until only its colours
   are left, under a veil of the theme; a mostly white picture would wash it out, so it gives way to our own warm
-  golden glow, and without pictures the theme's colours glow instead.
+  golden glow, and without pictures the theme's colours glow instead. The viewer's top and bottom bars are lightly
+  frosted too.
 - **Selection:** a long press starts it, a drag after it selects the run under the finger. The bar shares,
   favourites, trashes, restores, sends with AirLink and makes a collage (2–9 photos).
 - **Viewer:** one page per item; pinch and double-tap zoom; a drag down closes it (past a fifth of the height). A picture grows out of
@@ -308,7 +309,12 @@ ellipse is filled. The eraser removes whole strokes it touches. While a finger d
 live step; letting go makes it a step. Order on the picture: photo, layers, strokes, watermark.
 
 A signature (`ui/editor/signature.rs`) is written on a pad, kept as a see-through PNG to use again, and laid on as a
-layer.
+layer; so it is offered under Layers only, not here.
+
+The sticker, emoji and signature pickers open in a sheet over the editor, the picture still in sight above it; the
+photo pickers keep the whole screen. A text is written where it stands on the picture: a field of the layer's own
+font and size lies over it, its letters see-through, so only its cursor shows and the layer itself redraws with each
+letter.
 
 ### Watermarks
 

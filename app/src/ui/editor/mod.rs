@@ -279,9 +279,13 @@ pub fn Editor(item: MediaItem, items: Arc<[MediaItem]>, on_close: Rc<dyn Fn()>) 
                 watermark::WatermarkSettings(history.clone(), rendered.get().or(source.clone()), wm_ctx.clone(), wm_editing.clone());
                 return;
             }
-            if layer_ui.page.get() != layers::Page::None {
+            if layer_ui.page.get() != layers::Page::None && !layers::in_sheet(&layer_ui.page.get()) {
                 layers::LayersPage(history.clone(), layer_ui.clone(), items.clone(), wm_ctx.clone(), page_scope.clone());
                 return;
+            }
+            // the sticker, emoji and signature pickers: a sheet over the editor, the picture in sight above it
+            if layers::in_sheet(&layer_ui.page.get()) {
+                layers::LayersSheet(history.clone(), layer_ui.clone(), items.clone(), page_scope.clone());
             }
             TopBar(history.clone(), leave.clone(), save.clone(), saving.get() == Saving::Busy);
             Box(
@@ -361,14 +365,7 @@ pub fn Editor(item: MediaItem, items: Arc<[MediaItem]>, on_close: Rc<dyn Fn()>) 
                 Tab::Adjust => adjust::AdjustTools(history.clone()),
                 Tab::Filters => filters::FilterTools(history.clone(), source.clone()),
                 Tab::Layers => layers::LayersTools(history.clone(), layer_ui.clone()),
-                Tab::Markup => {
-                    // (a signature is a layer: written, then placed in their tab)
-                    let (t, page) = (tab.clone(), layer_ui.page.clone());
-                    markup::MarkupTools(markup_ui.clone(), Rc::new(move || {
-                        t.set(Tab::Layers);
-                        page.set(layers::Page::Signature);
-                    }))
-                }
+                Tab::Markup => markup::MarkupTools(markup_ui.clone()),
                 Tab::Beauty => {
                     beauty::FindFaces(history.clone(), bases.clone(), beauty_ui.clone());
                     beauty::BeautyTools(history.clone(), beauty_ui.clone());

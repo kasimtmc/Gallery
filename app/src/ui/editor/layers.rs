@@ -16,6 +16,7 @@ use gallery_index::{MediaItem, MediaKind};
 use kompoz::prelude::*;
 use crate::ui::slider::ValueSlider;
 use kompoz::ui::draw::DrawScope;
+use kompoz::foundation::text::{KeyboardAction, KeyboardActionScope};
 use kompoz::ui::input::PointerInputScope;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -143,7 +144,13 @@ pub fn LayersOverlay(history: MutableState<History>, ui: LayerUi, picture: (u32,
                         let look = ldraw::Look { measurer: &ctx.measurer, fonts: &ctx.fonts, images: &images };
                         let layers = h.get().shown().layers.clone();
                         let (x, y) = (dx + f.x * k, dy + f.y * k);
-                        ui.chosen.set(ldraw::hit(&look, &layers, x, y, f.w * k, f.h * k, p.x, p.y));
+                        let hit = ldraw::hit(&look, &layers, x, y, f.w * k, f.h * k, p.x, p.y);
+                        // (a tap off the text being written ends the writing)
+                        if ui.typing.get().is_some() && ui.typing.get() != hit {
+                            commit(&h);
+                            ui.typing.set(None);
+                        }
+                        ui.chosen.set(hit);
                     })
                     .await;
             }
@@ -163,10 +170,23 @@ pub fn LayersOverlay(history: MutableState<History>, ui: LayerUi, picture: (u32,
         };
         (tap, pinch)
     };
+    let area = remember(|| mutable_state_of(IntSize::new(0, 0)));
+    let typing = ui.typing.get().filter(|t| Some(*t) == chosen);
+    let (field_layers, field_ctx, field_h, field_ui, field_area) = (layers.clone(), ctx.clone(), history.clone(), ui.clone(), area.clone());
+    let sized = area.clone();
     Canvas(
-        Modifier.fill_max_size().padding(16.dp()).pointer_input(picture, taps).pointer_input((picture, 1), pinches),
+        Modifier
+            .fill_max_size()
+            .padding(16.dp())
+            .on_size_changed(move |s: IntSize| sized.set(s))
+            .pointer_input(picture, taps)
+            .pointer_input((picture, 1), pinches),
         on_draw = move |scope: &mut DrawScope| {
             let Some(i) = chosen else { return };
+            // (the text being written: its own cursor in place of the outline)
+            if Some(i) == typing {
+                return;
+            }
             let Some(l) = layers.get(i) else { return };
             let (k, dx, dy) = fit(&f, scope.size());
             let images = |path: &str| crate::layers::bitmap(path, PREVIEW_LAYER_SIDE);
@@ -189,6 +209,86 @@ pub fn LayersOverlay(history: MutableState<History>, ui: LayerUi, picture: (u32,
                     named_args!(s.draw_circle(outline, radius = 6.0, center = c));
                 }
             });
+        },
+    );
+    if let Some(i) = typing
+        && let Some(l) = field_layers.get(i).cloned()
+    {
+        // (in a box of its own: the editor centres what it holds, the field is placed from the top left)
+        let area = field_area.get();
+        Box(modifier = Modifier.fill_max_size(), content = move || {
+            InPlaceText(field_h.clone(), field_ui.clone(), i, l.clone(), f, area, field_ctx.clone());
+        });
+    }
+}
+
+/// The text being written, written where it stands on the picture: a field of the layer's own font and size over
+/// it, its letters left to the layer (which redraws with each one), only its cursor and selection showing.
+#[kompozable]
+fn InPlaceText(history: MutableState<History>, ui: LayerUi, i: usize, layer: Layer, f: crate::watermark::draw::Frame, area: IntSize, ctx: Ctx) {
+    let Content::Text { text, face, font, bold, .. } = layer.content.clone() else { return };
+    let density = LocalDensity.current();
+    let images = |path: &str| crate::layers::bitmap(path, PREVIEW_LAYER_SIDE);
+    let look = ldraw::Look { measurer: &ctx.measurer, fonts: &ctx.fonts, images: &images };
+    let (k, dx, dy) = fit(&f, Size::new(area.width as f32, area.height as f32));
+    let (w, h) = (f.w * k, f.h * k);
+    let lw = layer.width * w;
+    let (Some(lh), Some(px)) = (ldraw::height(&look, &layer, lw), ldraw::text_px(&look, &layer, lw)) else { return };
+    let family = ldraw::family(&look, face, font.as_deref());
+    // (the picture's place in the overlay, 16 dp in from its edges)
+    let pad = density.to_px(16.dp());
+    let (cx, cy) = (pad + dx + f.x * k + layer.x * w, pad + dy + f.y * k + layer.y * h);
+    let (left, top) = ((cx - lw / 2.0).round() as i32, (cy - lh / 2.0).round() as i32);
+    let dp = |v: f32| Dp(v / density.density);
+    // (the placeholder a new text starts with: an empty field, written over)
+    let placeholder = string_resource(Res::string::layer_text());
+    let field = if text == placeholder { String::new() } else { text.clone() };
+    let focus = remember(FocusRequester::new);
+    let fr = focus.clone();
+    LaunchedEffect(i, async move {
+        fr.request_focus();
+    });
+    let done: KeyboardAction = {
+        let (h, ui) = (history.clone(), ui.clone());
+        Rc::new(move |_: &dyn KeyboardActionScope| {
+            commit(&h);
+            ui.typing.set(None);
+        })
+    };
+    let style = TextStyle {
+        color: Color::Transparent,
+        font_size: (px / density.density / density.font_scale).sp(),
+        font_weight: Some(if bold { FontWeight::Bold } else { FontWeight::Normal }),
+        font_family: Some(family),
+        text_align: TextAlign::Center,
+        ..TextStyle::Default
+    };
+    Box(
+        modifier = Modifier
+            .offset_px(move |_: &Density| IntOffset::new(left, top))
+            .size_dp(DpSize::new(dp(lw), dp(lh)))
+            .rotate(layer.turn),
+        content_alignment = Alignment::Center,
+        content = move || {
+            let h = history.clone();
+            let placeholder = placeholder.clone();
+            BasicTextFieldString(
+                field.clone(),
+                move |v: String| {
+                    let v = if v.is_empty() { placeholder.clone() } else { v };
+                    change(&h, i, true, |l| {
+                        if let Content::Text { text, .. } = &mut l.content {
+                            *text = v.clone();
+                        }
+                    })
+                },
+                modifier = Modifier.fill_max_width().focus_requester(&focus),
+                text_style = style.clone(),
+                single_line = true,
+                keyboard_options = KeyboardOptions(ime_action = ImeAction::Done),
+                keyboard_actions = KeyboardActions(on_done = Some(done.clone())),
+                cursor_brush = SolidColor(Color::from_argb(0xFFFFC233)),
+            );
         },
     );
 }
@@ -223,7 +323,7 @@ pub fn LayersTools(history: MutableState<History>, ui: LayerUi) {
             }
             let typing = ui.typing.get().filter(|t| Some(*t) == chosen);
             match chosen.and_then(|i| layers.get(i).cloned().map(|l| (i, l))) {
-                Some((i, l)) if typing.is_some() => Typing(history.clone(), ui.clone(), i, l),
+                Some(_) if typing.is_some() => Typing(history.clone(), ui.clone()),
                 Some((i, l)) => LayerPanel(history.clone(), ui.clone(), i, l),
                 None => {
                     let (ui, history) = (ui.clone(), history.clone());
@@ -510,71 +610,117 @@ pub fn LayersPage(history: MutableState<History>, ui: LayerUi, items: Arc<[Media
                     }
                 },
             );
-            match page.clone() {
-                Page::Photo { cut } => PhotoGrid(items.clone(), {
-                    let (h, ui, scope) = (history.clone(), ui.clone(), scope.clone());
-                    Rc::new(move |item: MediaItem| {
-                        ui.page.set(Page::None);
-                        if cut {
-                            cut_out(&scope, &h, &ui, item);
-                        } else {
-                            add(&h, &ui, Layer::new(Content::Photo { path: item.path.clone(), feather: 0.0 }, 0.6));
-                        }
-                    })
-                }),
-                Page::Shapes => super::sticker_page::StickerPage(
-                    Kind::Sticker,
-                    Res::string::sticker_ours(),
-                    {
-                        let (h, ui) = (history.clone(), ui.clone());
-                        Rc::new(move || {
-                            let (h, ui) = (h.clone(), ui.clone());
-                            ShapeGrid(Rc::new(move |n: u16| {
-                                ui.page.set(Page::None);
-                                add(&h, &ui, Layer::new(Content::Shape { shape: n, color: 0xFFD7263D }, 0.25).edged());
-                            }))
-                        })
-                    },
-                    {
-                        let (h, ui) = (history.clone(), ui.clone());
-                        Rc::new(move |path: String| {
-                            ui.page.set(Page::None);
-                            add(&h, &ui, Layer::new(Content::Cutout { path }, 0.28).edged());
-                        })
-                    },
-                ),
-                Page::Emoji => super::sticker_page::StickerPage(
-                    Kind::Emoji,
-                    Res::string::emoji_system(),
-                    {
-                        let (h, ui) = (history.clone(), ui.clone());
-                        Rc::new(move || {
-                            let (h, ui) = (h.clone(), ui.clone());
-                            EmojiGrid(Rc::new(move |e: String| {
-                                ui.page.set(Page::None);
-                                add(&h, &ui, Layer::new(Content::Emoji(e), 0.22));
-                            }))
-                        })
-                    },
-                    {
-                        let (h, ui) = (history.clone(), ui.clone());
-                        Rc::new(move |path: String| {
-                            ui.page.set(Page::None);
-                            add(&h, &ui, Layer::new(Content::Cutout { path }, 0.22));
-                        })
-                    },
-                ),
-                Page::Signature => super::signature::SignaturePage({
-                    let (h, ui) = (history.clone(), ui.clone());
-                    Rc::new(move |path: String| {
-                        ui.page.set(Page::None);
-                        add(&h, &ui, Layer::new(Content::Cutout { path }, 0.4));
-                    })
-                }),
-                Page::None => {}
-            }
+            PageBody(history.clone(), ui.clone(), items.clone(), scope.clone(), page.clone());
         },
     );
+}
+
+/// Whether a page opens as a sheet over the editor (the sticker, emoji and signature pickers: the picture stays in
+/// sight) rather than a page of its own (the photo pickers, which need the whole screen).
+pub fn in_sheet(page: &Page) -> bool {
+    matches!(page, Page::Shapes | Page::Emoji | Page::Signature)
+}
+
+/// A picker in a sheet over the editor: its title, then the page's own content, 60 % of the screen high.
+#[kompozable]
+pub fn LayersSheet(history: MutableState<History>, ui: LayerUi, items: Arc<[MediaItem]>, scope: CoroutineScope) {
+    let page = ui.page.get();
+    let close = {
+        let ui = ui.clone();
+        Rc::new(move || ui.page.set(Page::None))
+    };
+    let title = string_resource(match &page {
+        Page::Shapes => Res::string::layer_sticker(),
+        Page::Emoji => Res::string::layer_emoji(),
+        _ => Res::string::signature(),
+    });
+    let state = remember_modal_bottom_sheet_state(skip_partially_expanded = true);
+    ModalBottomSheet(
+        on_dismiss_request = move || close(),
+        sheet_state = Some(state),
+        container_color = Color::from_argb(0xFF161816),
+        content_color = Some(Color::White),
+        content = move || {
+            Column(
+                modifier = Modifier.fill_max_width().fill_max_height(0.6),
+                content = {
+                    let (history, ui, items, scope, page, title) = (history.clone(), ui.clone(), items.clone(), scope.clone(), page.clone(), title.clone());
+                    move || {
+                        Text(title.clone(), color = Color::White, style = MaterialTheme::typography().title_large, modifier = Modifier.padding_hv(20.dp(), 4.dp()));
+                        PageBody(history.clone(), ui.clone(), items.clone(), scope.clone(), page.clone());
+                    }
+                },
+            );
+        },
+    );
+}
+
+/// A page's content: what it offers, each pick put on the picture as a layer (the page closed).
+#[kompozable]
+fn PageBody(history: MutableState<History>, ui: LayerUi, items: Arc<[MediaItem]>, scope: CoroutineScope, page: Page) {
+    match page.clone() {
+        Page::Photo { cut } => PhotoGrid(items.clone(), {
+            let (h, ui, scope) = (history.clone(), ui.clone(), scope.clone());
+            Rc::new(move |item: MediaItem| {
+                ui.page.set(Page::None);
+                if cut {
+                    cut_out(&scope, &h, &ui, item);
+                } else {
+                    add(&h, &ui, Layer::new(Content::Photo { path: item.path.clone(), feather: 0.0 }, 0.6));
+                }
+            })
+        }),
+        Page::Shapes => super::sticker_page::StickerPage(
+            Kind::Sticker,
+            Res::string::sticker_ours(),
+            {
+                let (h, ui) = (history.clone(), ui.clone());
+                Rc::new(move || {
+                    let (h, ui) = (h.clone(), ui.clone());
+                    ShapeGrid(Rc::new(move |n: u16| {
+                        ui.page.set(Page::None);
+                        add(&h, &ui, Layer::new(Content::Shape { shape: n, color: 0xFFD7263D }, 0.25).edged());
+                    }))
+                })
+            },
+            {
+                let (h, ui) = (history.clone(), ui.clone());
+                Rc::new(move |path: String| {
+                    ui.page.set(Page::None);
+                    add(&h, &ui, Layer::new(Content::Cutout { path }, 0.28).edged());
+                })
+            },
+        ),
+        Page::Emoji => super::sticker_page::StickerPage(
+            Kind::Emoji,
+            Res::string::emoji_system(),
+            {
+                let (h, ui) = (history.clone(), ui.clone());
+                Rc::new(move || {
+                    let (h, ui) = (h.clone(), ui.clone());
+                    EmojiGrid(Rc::new(move |e: String| {
+                        ui.page.set(Page::None);
+                        add(&h, &ui, Layer::new(Content::Emoji(e), 0.22));
+                    }))
+                })
+            },
+            {
+                let (h, ui) = (history.clone(), ui.clone());
+                Rc::new(move |path: String| {
+                    ui.page.set(Page::None);
+                    add(&h, &ui, Layer::new(Content::Cutout { path }, 0.22));
+                })
+            },
+        ),
+        Page::Signature => super::signature::SignaturePage({
+            let (h, ui) = (history.clone(), ui.clone());
+            Rc::new(move |path: String| {
+                ui.page.set(Page::None);
+                add(&h, &ui, Layer::new(Content::Cutout { path }, 0.4));
+            })
+        }),
+        Page::None => {}
+    }
 }
 
 /// The library's photos, newest first, to pick one.
@@ -709,46 +855,20 @@ fn cut_out(scope: &CoroutineScope, history: &MutableState<History>, ui: &LayerUi
 
 /// A text layer being written: its text in a field over the keyboard, the picture's text following each key.
 #[kompozable]
-fn Typing(history: MutableState<History>, ui: LayerUi, i: usize, layer: Layer) {
-    let Content::Text { text, .. } = layer.content.clone() else { return };
-    // (the placeholder a new text starts with: an empty field, written over)
-    let placeholder = string_resource(Res::string::layer_text());
-    let field = if text == placeholder { String::new() } else { text.clone() };
-    let focus = remember(FocusRequester::new);
-    let f = focus.clone();
-    LaunchedEffect(i, async move {
-        f.request_focus();
-    });
-    let done = {
-        let (h, ui) = (history.clone(), ui.clone());
-        Rc::new(move || {
-            commit(&h);
-            ui.typing.set(None);
-        })
-    };
+fn Typing(history: MutableState<History>, ui: LayerUi) {
+    // (the writing itself is on the picture; here only its end, above the keyboard)
     Row(
         modifier = Modifier.fill_max_width().window_insets_padding(WindowInsets::ime()).padding_hv(12.dp(), 4.dp()),
-        vertical_alignment = Alignment::CenterVertically,
+        horizontal_arrangement = Arrangement::End,
         content = move || {
-            let h = history.clone();
-            let placeholder = placeholder.clone();
-            let hint = placeholder.clone();
-            StringTextField(
-                field.clone(),
-                move |v: String| {
-                    let v = if v.is_empty() { placeholder.clone() } else { v };
-                    change(&h, i, true, |l| {
-                        if let Content::Text { text, .. } = &mut l.content {
-                            *text = v.clone();
-                        }
-                    })
+            let (h, ui) = (history.clone(), ui.clone());
+            TextButton(
+                on_click = move || {
+                    commit(&h);
+                    ui.typing.set(None);
                 },
-                modifier = Modifier.weight(1.0).focus_requester(&focus),
-                placeholder = Some(Rc::new(move || Text(hint.clone())) as Rc<dyn Fn()>),
-                single_line = true,
+                content = || Text(string_resource(Res::string::done()), color = Color::White),
             );
-            let done = done.clone();
-            IconButton(on_click = move || done(), content = || VectorIcon(Icons::Filled::Check(), Some(string_resource(Res::string::done())), tint = Color::White));
         },
     );
 }

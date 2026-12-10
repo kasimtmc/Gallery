@@ -32,13 +32,26 @@ fn blend_mode(b: Blend) -> BlendMode {
 }
 
 /// A text laid out at `px` (in its letters, its colour), one line.
-fn lay(look: &Look, text: &str, face: TextFace, font: Option<&str>, bold: bool, color: Color, px: f32) -> TextLayoutResult {
-    let family = font.and_then(|n| crate::gfonts::font_family(n, true)).unwrap_or_else(|| match face {
+/// A text layer's typeface: its downloaded font if it has one, else the face's bundled one.
+pub fn family(look: &Look, face: TextFace, font: Option<&str>) -> FontFamily {
+    font.and_then(|n| crate::gfonts::font_family(n, true)).unwrap_or_else(|| match face {
         TextFace::Sans => look.fonts.sans.clone(),
         TextFace::Condensed => look.fonts.condensed.clone(),
         TextFace::Serif => look.fonts.serif.clone(),
         TextFace::Mono => look.fonts.mono.clone(),
-    });
+    })
+}
+
+/// The size in pixels a text layer `lw` wide is written at (the text and its plate's margin fill the width).
+pub fn text_px(look: &Look, layer: &Layer, lw: f32) -> Option<f32> {
+    let Content::Text { text, face, font, plate, bold, .. } = &layer.content else { return None };
+    let pad = if plate.is_some() { 0.5 } else { 0.0 };
+    let r0 = lay(look, text, *face, font.as_deref(), *bold, Color::Black, REF);
+    Some(REF * lw / (r0.size.width.max(1) as f32 + REF * pad))
+}
+
+fn lay(look: &Look, text: &str, face: TextFace, font: Option<&str>, bold: bool, color: Color, px: f32) -> TextLayoutResult {
+    let family = family(look, face, font);
     let style = TextStyle {
         color,
         font_size: px.sp(),
