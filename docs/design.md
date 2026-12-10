@@ -1,6 +1,6 @@
 # Design and progress
 
-This is how Sergi (called Gallery until December 2026; the repository and its crates keep that name) is put together, why I made the choices I made, and where the work stands. If you want to change
+This is how Sergi (called Gallery until December 2026; its crates and this folder keep that name) is put together, why I made the choices I made, and where the work stands. If you want to change
 something, read the part about it first: most rules here exist because the obvious way went wrong once.
 
 ## What Sergi is for
