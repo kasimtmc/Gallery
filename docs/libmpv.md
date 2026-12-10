@@ -1,6 +1,6 @@
 # libmpv on Android
 
-Gallery's video player is libmpv (with FFmpeg). I build it for arm64-v8a with `scripts/build-libmpv-android.sh`, which
+Sergi's video player is libmpv (with FFmpeg). I build it for arm64-v8a with `scripts/build-libmpv-android.sh`, which
 drives [mpv-android](https://github.com/mpv-android/mpv-android)'s build scripts. The `.so` files land in
 `android/app/libs/arm64-v8a/` and aren't in git, so run the script once after cloning (about 5 minutes, ~3 GB in
 `build-libmpv/`).
@@ -32,4 +32,4 @@ built. `build-libmpv/versions.txt` has the commits of the last build.
 ## License
 
 FFmpeg is built with `--enable-gpl --enable-version3`, mpv with its GPL parts: the result is GPLv3-or-later, which
-Gallery's license (GPL-3.0-or-later) takes.
+Sergi's license (GPL-3.0-or-later) takes.

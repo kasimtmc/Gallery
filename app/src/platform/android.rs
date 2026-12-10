@@ -402,7 +402,7 @@ impl Bridge for Android {
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_plyg_airgallery_GalleryBridge_nativeInit(env: *mut JNIEnv, _: jclass, bridge: JObject) {
+pub extern "system" fn Java_com_plyg_sergi_GalleryBridge_nativeInit(env: *mut JNIEnv, _: jclass, bridge: JObject) {
     // SAFETY: the env of this native call.
     let env = unsafe { Env::from_raw(env) };
     let (Some(vm), Some(object)) = (env.vm(), env.new_global(bridge)) else { return };
@@ -411,17 +411,17 @@ pub extern "system" fn Java_com_plyg_airgallery_GalleryBridge_nativeInit(env: *m
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_plyg_airgallery_GalleryBridge_nativeMediaChanged(_: *mut JNIEnv, _: jclass) {
+pub extern "system" fn Java_com_plyg_sergi_GalleryBridge_nativeMediaChanged(_: *mut JNIEnv, _: jclass) {
     super::media_changed();
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_plyg_airgallery_GalleryBridge_nativeFrontChanged(_: *mut JNIEnv, _: jclass, front: u8) {
+pub extern "system" fn Java_com_plyg_sergi_GalleryBridge_nativeFrontChanged(_: *mut JNIEnv, _: jclass, front: u8) {
     crate::ui::privacy::front_changed(front != 0);
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_plyg_airgallery_GalleryBridge_nativeRequestResult(
+pub extern "system" fn Java_com_plyg_sergi_GalleryBridge_nativeRequestResult(
     _: *mut JNIEnv,
     _: jclass,
     request: i32,
@@ -432,12 +432,12 @@ pub extern "system" fn Java_com_plyg_airgallery_GalleryBridge_nativeRequestResul
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_plyg_airgallery_GalleryBridge_nativeOpenMedia(_: *mut JNIEnv, _: jclass, id: i64) {
+pub extern "system" fn Java_com_plyg_sergi_GalleryBridge_nativeOpenMedia(_: *mut JNIEnv, _: jclass, id: i64) {
     super::open_requested(super::OpenRequest::Media(id));
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_plyg_airgallery_GalleryBridge_nativeOpenFile(
+pub extern "system" fn Java_com_plyg_sergi_GalleryBridge_nativeOpenFile(
     env: *mut JNIEnv,
     _: jclass,
     path: JObject,
@@ -451,7 +451,7 @@ pub extern "system" fn Java_com_plyg_airgallery_GalleryBridge_nativeOpenFile(
 
 /// Bytes of an encrypted video at `offset`; null if they can't be read.
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_plyg_airgallery_GalleryBridge_nativeVaultRead(
+pub extern "system" fn Java_com_plyg_sergi_GalleryBridge_nativeVaultRead(
     env: *mut JNIEnv,
     _: jclass,
     handle: i64,
@@ -467,7 +467,7 @@ pub extern "system" fn Java_com_plyg_airgallery_GalleryBridge_nativeVaultRead(
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_plyg_airgallery_GalleryBridge_nativeVaultClose(_: *mut JNIEnv, _: jclass, handle: i64) {
+pub extern "system" fn Java_com_plyg_sergi_GalleryBridge_nativeVaultClose(_: *mut JNIEnv, _: jclass, handle: i64) {
     // SAFETY: `stream`'s reader, given back once.
     drop(unsafe { Box::from_raw(handle as *mut gallery_vault::Reader) });
 }
@@ -497,7 +497,7 @@ pub fn log(text: &str) {
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_plyg_airgallery_GalleryBridge_nativeOpenVideo(env: *mut JNIEnv, _: jclass, fd: i32, name: JObject) {
+pub extern "system" fn Java_com_plyg_sergi_GalleryBridge_nativeOpenVideo(env: *mut JNIEnv, _: jclass, fd: i32, name: JObject) {
     // SAFETY: the env of this native call.
     let env = unsafe { Env::from_raw(env) };
     let title = env.utf8(name).unwrap_or_default();
@@ -505,7 +505,7 @@ pub extern "system" fn Java_com_plyg_airgallery_GalleryBridge_nativeOpenVideo(en
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_plyg_airgallery_GalleryBridge_nativeTransferChanged(env: *mut JNIEnv, _: jclass, id: JObject) {
+pub extern "system" fn Java_com_plyg_sergi_GalleryBridge_nativeTransferChanged(env: *mut JNIEnv, _: jclass, id: JObject) {
     // SAFETY: the env of this native call.
     let env = unsafe { Env::from_raw(env) };
     if let Some(id) = env.utf8(id) {

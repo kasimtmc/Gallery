@@ -125,7 +125,7 @@ impl Bridge for Desktop {
     }
     fn put_back(&self, item: &MediaItem, to_pictures: bool) -> Option<(File, String)> {
         let old = Path::new(&item.path);
-        let dir = if to_pictures { self.root.join("Gallery") } else { old.parent()?.to_path_buf() };
+        let dir = if to_pictures { self.root.join("Sergi") } else { old.parent()?.to_path_buf() };
         std::fs::create_dir_all(&dir).ok()?;
         let path = dir.join(old.file_name()?);
         let f = File::options().read(true).write(true).create_new(true).open(&path).ok()?;

@@ -29,7 +29,7 @@ use kompoz::prelude::*;
 kompoz_resources!();
 
 /// The app's name: its window's title.
-pub const TITLE: &str = "Gallery";
+pub const TITLE: &str = "Sergi";
 
 #[kompozable]
 pub fn App() {

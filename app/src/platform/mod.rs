@@ -142,7 +142,7 @@ pub trait Bridge: Send + Sync {
     fn ask_delete(&self, _items: &[MediaItem]) {
         request_result(REQUEST_VAULT_DELETE, false);
     }
-    /// A new file, not seen by others yet, for an item put back: in its old folder (or Pictures/Gallery, if
+    /// A new file, not seen by others yet, for an item put back: in its old folder (or Pictures/Sergi, if
     /// `to_pictures` or its folder can't be written). The file, and its place for [`Bridge::put_back_done`].
     fn put_back(&self, _item: &MediaItem, _to_pictures: bool) -> Option<(File, String)> {
         None

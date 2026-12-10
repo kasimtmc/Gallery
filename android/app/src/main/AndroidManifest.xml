@@ -81,7 +81,7 @@
         <!-- What Gallery shows now, for AirLink's fling (docs/airlink-contract.md §3). -->
         <provider
             android:name=".AirLinkShownProvider"
-            android:authorities="com.plyg.airgallery.airlink"
+            android:authorities="com.plyg.sergi.airlink"
             android:exported="true"
             android:permission="com.plyg.permission.AIRLINK_API" />
     </application>

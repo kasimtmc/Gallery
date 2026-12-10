@@ -32,14 +32,14 @@ val ortJniLibs = tasks.register<Copy>("ortJniLibs") {
 tasks.named("preBuild") { dependsOn(ortJniLibs) }
 
 android {
-    namespace = "com.plyg.airgallery"
+    namespace = "com.plyg.sergi"
     compileSdk {
         version = release(36)
     }
     ndkVersion = ndkRelease
 
     defaultConfig {
-        applicationId = "com.plyg.airgallery"
+        applicationId = "com.plyg.sergi"
         manifestPlaceholders["kompozrLibrary"] = rustCrate
         minSdk = minSdkLevel
         targetSdk = 36

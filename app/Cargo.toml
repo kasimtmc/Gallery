@@ -25,8 +25,8 @@ kompoz-platform.workspace = true
 
 # What KompozR's packages say of the app (`cargo kompoz package <platform> --manifest-path app/Cargo.toml`).
 [package.metadata.kompoz]
-name = "Gallery"
-id = "com.plyg.airgallery"
+name = "Sergi"
+id = "com.plyg.sergi"
 summary = "Photos and videos, with AI editing tools"
 icons = ["icons/icon-16.png", "icons/icon-32.png", "icons/icon-48.png", "icons/icon-256.png"]
 categories = ["Graphics", "Photography"]

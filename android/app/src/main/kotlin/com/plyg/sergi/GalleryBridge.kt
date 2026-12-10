@@ -1,4 +1,4 @@
-package com.plyg.airgallery
+package com.plyg.sergi
 
 import android.Manifest
 import android.app.Activity
@@ -16,7 +16,7 @@ import java.io.File
 
 /**
  * What the Rust side (app/src/android/) calls for Android's media: the library's rows, the permission, thumbnails.
- * Text crosses as UTF-8 byte arrays (KompozR's way). The natives are `Java_com_plyg_airgallery_GalleryBridge_*`
+ * Text crosses as UTF-8 byte arrays (KompozR's way). The natives are `Java_com_plyg_sergi_GalleryBridge_*`
  * exports of libgallery.so.
  */
 object GalleryBridge {
@@ -290,7 +290,7 @@ object GalleryBridge {
      */
     fun saveCopy(srcId: Long, tempPath: ByteArray, name: ByteArray): Long {
         val resolver = activity.contentResolver
-        var folder = "Pictures/Gallery/"
+        var folder = "Pictures/Sergi/"
         var taken = System.currentTimeMillis()
         resolver.query(contentUri(srcId, false), arrayOf(MediaStore.MediaColumns.RELATIVE_PATH, MediaStore.MediaColumns.DATE_TAKEN),
             null, null, null)?.use { if (it.moveToFirst()) {
@@ -686,7 +686,7 @@ object GalleryBridge {
     }
 
     /**
-     * A new pending file for an item taken out, in its old folder, or in Pictures/Gallery if `toPictures` or if apps
+     * A new pending file for an item taken out, in its old folder, or in Pictures/Sergi if `toPictures` or if apps
      * can't write to the old one: "descriptor\turi", empty if none could be made.
      */
     fun putBack(path: ByteArray, mime: ByteArray, isVideo: Boolean, toPictures: Boolean, taken: Long): ByteArray {
@@ -700,7 +700,7 @@ object GalleryBridge {
             places.add(media to folder)
             if (folder.startsWith("Download/")) places.add(MediaStore.Downloads.getContentUri(primary) to folder)
         }
-        places.add(media to "Pictures/Gallery/")
+        places.add(media to "Pictures/Sergi/")
         val resolver = activity.contentResolver
         for ((collection, folder) in places) {
             var uri: Uri? = null

@@ -1,4 +1,4 @@
-package com.plyg.airgallery
+package com.plyg.sergi
 
 import android.content.ContentProvider
 import android.content.ContentValues
@@ -42,6 +42,6 @@ class AirLinkShownProvider : ContentProvider() {
     override fun update(uri: Uri, values: ContentValues?, selection: String?, args: Array<out String>?) = 0
 
     companion object {
-        const val AUTHORITY = "com.plyg.airgallery.airlink"
+        const val AUTHORITY = "com.plyg.sergi.airlink"
     }
 }

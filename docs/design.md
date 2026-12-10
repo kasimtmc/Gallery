@@ -1,9 +1,9 @@
 # Design and progress
 
-This is how Gallery is put together, why I made the choices I made, and where the work stands. If you want to change
+This is how Sergi (called Gallery until December 2026; the repository and its crates keep that name) is put together, why I made the choices I made, and where the work stands. If you want to change
 something, read the part about it first: most rules here exist because the obvious way went wrong once.
 
-## What Gallery is for
+## What Sergi is for
 
 I wanted a gallery that does two things the one on my phone doesn't:
 
@@ -26,7 +26,7 @@ computer: fling a photo to the computer, send a selection, open what arrives.
   A saved edit keeps the photo's EXIF but not the thumbnail in it: Android would show that one, and it would give away
   what was cropped or blurred. It keeps the photo's colour profile: the camera's photos are in Display P3, and
   without it other apps would show the edit pale.
-- **AirLink's behaviour with other apps doesn't change.** Gallery talks to AirLink through a small contract
+- **AirLink's behaviour with other apps doesn't change.** Sergi talks to AirLink through a small contract
   ([airlink-contract.md](airlink-contract.md)), never by AirLink reading the screen.
 - **The grid stays smooth.** 20 000 items open in under a second and scroll at 120 Hz without late frames
   ([perf.md](perf.md)).
@@ -64,7 +64,7 @@ computer: fling a photo to the computer, send a selection, open what arrives.
 
 The crates don't depend on a platform and are unit-tested on the desktop, most of them against real files and, where
 a model is present, real models (tests skip when a model is missing). Put logic that can be tested without a screen
-in a crate; keep drawing, gestures and the platform in the app. `plyg-*` crates don't depend on Gallery: my other
+in a crate; keep drawing, gestures and the platform in the app. `plyg-*` crates don't depend on Sergi: my other
 apps will use them.
 
 ### The platform bridge
@@ -145,7 +145,7 @@ EditStack ──render()──▶ RgbaImage ──KompozR draws over it──▶
   or English; "İSTANBUL" and "istanbul" are the same. I picked SigLIP 2 for speed: mSigLIP B/16 is better in Turkish
   but four to five times slower, nllb-clip is non-commercial.
 - **Opening from other apps:** `ACTION_VIEW` for `image/*` and `video/*`. A photo found in MediaStore opens in the
-  normal viewer, otherwise in a single viewer; a video opens in Gallery's player.
+  normal viewer, otherwise in a single viewer; a video opens in Sergi's player.
 - **Settings:** theme (automatic, light, dark) and system colours, which KompozR makes from the wallpaper's main colours (not Android's own palette). The editor, the
   player and the collage screen are always dark: colours are judged better on dark.
 
@@ -172,12 +172,12 @@ but there is nothing to ask for (no PIN yet, or the phone's lock was removed), t
 
 Outside the area the app is only blurred and darkened as it leaves the front (`ui/privacy.rs`, a setting, on by
 default), so the recent apps show nothing readable and screenshots still work. A video on mpv is covered in black instead:
-mpv draws on a surface no blur reaches. Under what Gallery opens itself (the share sheet, a delete's question) it stays
+mpv draws on a surface no blur reaches. Under what Sergi opens itself (the share sheet, a delete's question) it stays
 readable, and on Android 13+ the system keeps no picture of it meanwhile. The moment is
 `onTopResumedActivityChanged`: after a swipe, `onPause` comes a second late and right before the stop. A floating
-window over Gallery looks the same at first, so the blur goes after 3 s if Gallery is still running.
+window over Sergi looks the same at first, so the blur goes after 3 s if Sergi is still running.
 
-The lock guards the area in Gallery, not the files. A second switch, off by default, encrypts the files too, so other
+The lock guards the area in Sergi, not the files. A second switch, off by default, encrypts the files too, so other
 apps no longer see them (`safe.rs`, `crates/gallery-vault`):
 - **The store.** One file per photo or video in the app's own `noBackupFilesDir`: ChaCha20-Poly1305 in 64 KiB pieces,
   a key of its own from the master key, its thumbnail and MediaStore row inside. There is no index to lose.
@@ -186,7 +186,7 @@ apps no longer see them (`safe.rs`, `crates/gallery-vault`):
 - **In.** The original is read with its GPS (`setRequireOriginal`), sealed, read back and compared by SHA-256; then
   the system asks before it deletes the originals, up to 200 files or 4 GB at a time. A run cut off in between is
   settled the next time the area opens: if the original is still there and the same, the copy goes.
-- **Out.** Written as a pending MediaStore file in its old folder (or Pictures/Gallery, if apps can't write there),
+- **Out.** Written as a pending MediaStore file in its old folder (or Pictures/Sergi, if apps can't write there),
   compared, published, and only then removed from the store.
 - **Viewing.** Photos are decoded from memory, videos played through a proxy file descriptor that decrypts as it is
   read; nothing decrypted is written to disk. That leaves HEIC, AVIF and GIF unencrypted until KompozR decodes them from

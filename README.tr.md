@@ -1,4 +1,4 @@
-# Gallery
+# Sergi
 
 Rust ile [KompozR](https://github.com/kasimtmc/KompozR) üzerinde yazılmış bir fotoğraf ve video galerisi (KompozR:
 Jetpack Compose'un çalışma zamanını ve Material 3'ü Rust'a getiren, kendi platform katmanları ve GPU çizicisi olan

@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Gallery</string>
+    <string name="app_name">Sergi</string>
     <string name="tab_photos">Fotoğraflar</string>
     <string name="tab_albums">Albümler</string>
     <string name="permission_title">Fotoğraf ve videolarını gör</string>
-    <string name="permission_body">Gallery bu telefondaki fotoğraf ve videoları gösterir. Hiçbir şey cihazından çıkmaz.</string>
+    <string name="permission_body">Sergi bu telefondaki fotoğraf ve videoları gösterir. Hiçbir şey cihazından çıkmaz.</string>
     <string name="permission_allow">Erişime izin ver</string>
-    <string name="permission_partial">Gallery yalnızca seçtiğin fotoğrafları görüyor.</string>
+    <string name="permission_partial">Sergi yalnızca seçtiğin fotoğrafları görüyor.</string>
     <string name="permission_partial_action">Tümüne izin ver</string>
     <string name="empty_library">Henüz fotoğraf ya da video yok</string>
     <plurals name="item_count">
@@ -395,11 +395,11 @@
     <string name="settings_columns">Sütunlar</string>
     <string name="settings_columns_info">Izgaraların açılıştaki hali; iki parmakla değiştirirsen uygulama kapanana kadar geçerli olur</string>
     <string name="settings_blur_recents">Son uygulamalarda bulanık</string>
-    <string name="settings_blur_recents_info">Uygulamalar arasında geçerken Gallery'nin içi görünmez</string>
+    <string name="settings_blur_recents_info">Uygulamalar arasında geçerken Sergi'nin içi görünmez</string>
     <string name="settings_memories">Anılar</string>
     <string name="settings_memories_info">Albümler'de geçmiş yıllarda bugün ve geziler</string>
     <string name="settings_hidden">Gizli albümler</string>
-    <string name="settings_hidden_info">Burada açtığın albümler Gallery'nin diğer ekranlarından çıkar, yalnızca Albümler'deki kalkan düğmesinden açılır. Dosyaları şifrelenmez: diğer uygulamalar onları görmeye devam eder.</string>
+    <string name="settings_hidden_info">Burada açtığın albümler Sergi'nin diğer ekranlarından çıkar, yalnızca Albümler'deki kalkan düğmesinden açılır. Dosyaları şifrelenmez: diğer uygulamalar onları görmeye devam eder.</string>
     <string name="settings_quality">Kaydetme kalitesi</string>
     <string name="settings_quality_info">JPEG olarak kaydedilen fotoğraflar ve kolajlar; kalite arttıkça dosya büyür</string>
     <string name="settings_quality_normal">Normal</string>
@@ -435,7 +435,7 @@
     <string name="hidden_lock">Gizli albümleri şifreyle koru</string>
     <string name="hidden_lock_info">Her açışında ve uygulamaya geri döndüğünde sorulur</string>
     <string name="hidden_lock_off_title">Kilit kapatılsın mı?</string>
-    <string name="hidden_lock_off_body">Bu telefonda Gallery'yi açan herkes gizli albümlerine şifresiz bakabilir. Albümler diğer ekranlarda gizli kalır.</string>
+    <string name="hidden_lock_off_body">Bu telefonda Sergi'yi açan herkes gizli albümlerine şifresiz bakabilir. Albümler diğer ekranlarda gizli kalır.</string>
     <string name="hidden_lock_off">Kapat</string>
     <string name="hidden_own">Kendi şifreni oluştur</string>
     <string name="hidden_phone">Telefon şifresini kullan</string>
@@ -463,12 +463,12 @@
     <string name="settings_brand">plyGround</string>
     <string name="settings_licences">Lisanslar</string>
     <string name="settings_licences_info">Yazı tipleri: Fira Sans (SIL OFL 1.1), Roboto Mono (Apache 2.0), DejaVu Serif (özgür). Çıkartma paketleri: her biri kendi lisansıyla, yanında gösterilir.</string>
-    <string name="settings_hidden_info_safe">Burada açtığın albümler Gallery'nin diğer ekranlarından çıkar ve dosyaları şifrelenir. Kapatınca dosyalar klasörlerine geri konur.</string>
+    <string name="settings_hidden_info_safe">Burada açtığın albümler Sergi'nin diğer ekranlarından çıkar ve dosyaları şifrelenir. Kapatınca dosyalar klasörlerine geri konur.</string>
     <string name="hidden_own_info_safe">4-8 haneli. Unutursan kurtarma kodunla yenisini oluşturursun.</string>
     <string name="safe_title">Dosyaları da şifrele</string>
     <string name="safe_info">Gizli albümlerin dosyaları şifrelenir, diğer uygulamalar onları göremez</string>
-    <string name="safe_on_body">Gizli albümlerdeki fotoğraf ve videolar şifrelenip Gallery'nin kendi alanına taşınır. Her kopya kontrol edilir, sonra sistem asıl dosyaları silmek için senden izin ister.</string>
-    <string name="safe_on_warning">Gallery'yi kaldırırsan, verilerini silersen ya da telefonu sıfırlarsan bu dosyalar geri gelmez. Öncesinde bu anahtarı kapatıp dosyaları geri al. Telefon yedekleri ve bulut da onları içermez. Daha önce buluta yüklenmiş kopyalar orada kalır.</string>
+    <string name="safe_on_body">Gizli albümlerdeki fotoğraf ve videolar şifrelenip Sergi'nin kendi alanına taşınır. Her kopya kontrol edilir, sonra sistem asıl dosyaları silmek için senden izin ister.</string>
+    <string name="safe_on_warning">Sergi'yi kaldırırsan, verilerini silersen ya da telefonu sıfırlarsan bu dosyalar geri gelmez. Öncesinde bu anahtarı kapatıp dosyaları geri al. Telefon yedekleri ve bulut da onları içermez. Daha önce buluta yüklenmiş kopyalar orada kalır.</string>
     <string name="safe_code">Kurtarma kodu</string>
     <string name="safe_code_info">Şifreni unutursan ya da telefonun anahtarı kaybolursa dosyaları bu kod açar. Bir daha gösterilmez; bir yere yaz.</string>
     <string name="safe_code_copy">Kodu kopyala</string>
@@ -476,7 +476,7 @@
     <string name="safe_on">Şifrelemeyi aç</string>
     <string name="safe_on_failed">Anahtar kaydedilemedi, bir şey değişmedi.</string>
     <string name="safe_off_title">Şifreleme kapatılsın mı?</string>
-    <string name="safe_off_body">Dosyalar klasörlerine geri konur ve diğer uygulamalar onları yeniden görür. Yazılamayan klasörlerin dosyaları (WhatsApp gibi) Pictures/Gallery'ye konur ve Gallery'nin diğer ekranlarında görünür.</string>
+    <string name="safe_off_body">Dosyalar klasörlerine geri konur ve diğer uygulamalar onları yeniden görür. Yazılamayan klasörlerin dosyaları (WhatsApp gibi) Pictures/Sergi'ye konur ve Sergi'nin diğer ekranlarında görünür.</string>
     <string name="safe_off">Geri koy</string>
     <string name="safe_sealing">Şifreleniyor: %1$d / %2$d</string>
     <string name="safe_taking_out">Dışarı çıkarılıyor: %1$d / %2$d</string>
@@ -487,7 +487,7 @@
     <string name="safe_deleted">%1$d dosya silindi.</string>
     <string name="safe_left">%1$d dosya olduğu gibi kaldı.</string>
     <string name="safe_no_space">Telefonda yeterli boş yer yok.</string>
-    <string name="safe_needs_location">Fotoğrafların konum bilgisi kaybolmasın diye Gallery'ye konum erişimi gerekiyor. Sistem ayarlarından izin ver.</string>
+    <string name="safe_needs_location">Fotoğrafların konum bilgisi kaybolmasın diye Sergi'ye konum erişimi gerekiyor. Sistem ayarlarından izin ver.</string>
     <string name="safe_declined">Asıl dosyaların silinmesine izin verilmedi.</string>
     <string name="safe_stopped">Durduruldu.</string>
     <string name="safe_open_files">%1$d dosya henüz şifrelenmedi</string>

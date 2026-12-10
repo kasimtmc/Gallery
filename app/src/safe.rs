@@ -560,7 +560,7 @@ fn forget_thumbs(item: &MediaItem) {
     }
 }
 
-/// Takes the items out, into Pictures/Gallery (seen on Gallery's other screens, and by other apps).
+/// Takes the items out, into Pictures/Sergi (seen on Sergi's other screens, and by other apps).
 pub fn take_out(items: &[MediaItem]) -> bool {
     let entries: Vec<Entry> = items.iter().filter_map(entry).collect();
     !entries.is_empty() && start(Work::TakingOut, entries.len(), move |store| take_all(store, entries, true))

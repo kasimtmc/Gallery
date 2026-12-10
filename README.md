@@ -1,4 +1,4 @@
-# Gallery
+# Sergi
 
 A gallery for photos and videos, written in Rust on [KompozR](https://github.com/kasimtmc/KompozR) (a
 cross-platform application framework for Rust that brings Jetpack Compose's runtime and Material 3 to Rust, with its

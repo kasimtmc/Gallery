@@ -10,7 +10,7 @@ library_name: onnxruntime
 
 # plyGround models
 
-These are the ONNX models my apps (Gallery first) download to run their AI tools on the device. Nothing is sent
+These are the ONNX models my apps (Sergi first) download to run their AI tools on the device. Nothing is sent
 anywhere: the apps download these files once and run them locally on the user's photos. I only take models whose
 licences allow commercial use.
 

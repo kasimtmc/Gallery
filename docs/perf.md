@@ -20,7 +20,7 @@ the thumbnails or a model, measure again and update this page.
 | Object removal (LaMa fp32, 512²) | 9.3 s | 2.5 s |
 
 Background removal after the switch to BiRefNet lite 512 (fp32): 2.6 s next runs, peak 1.96 GB (the 1024 export:
-10.4 s, peak 7.3 GB — MIUI killed Gallery past 6 GB). Peaks (4000×3000): tap to select 0.38 GB, object removal 1.0 GB.
+10.4 s, peak 7.3 GB — MIUI killed Sergi past 6 GB). Peaks (4000×3000): tap to select 0.38 GB, object removal 1.0 GB.
 ONNX Runtime's CPU arena and memory pattern are off: memory goes back after each run.
 
 Object removal on big-lama (any size): the region scaled so the hole is ~200 px long in the model (its longer side
@@ -37,7 +37,7 @@ Face restoration (desktop): 2 faces found in 30 ms, restored in 2.4 s (GFPGAN at
 ## 20 000 items (2026-12-07)
 
 Measured with `app/src/perf.rs` (on when a file `perf` is in the app's cache folder: `adb shell run-as
-com.plyg.airgallery touch cache/perf`), 20 000 small JPEGs pushed to `Pictures/GalleryPerf` with dates over five
+com.plyg.sergi touch cache/perf`), 20 000 small JPEGs pushed to `Pictures/GalleryPerf` with dates over five
 years (21 923 grid entries with the day headings), cold starts with `adb shell am start -W`:
 
 - Reading the library from MediaStore: 610–750 ms (the system's cursor over 20 000 rows). The library is now kept

@@ -1,4 +1,4 @@
-package com.plyg.airgallery
+package com.plyg.sergi
 
 import android.content.Intent
 import android.content.IntentSender

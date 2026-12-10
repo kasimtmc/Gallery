@@ -1,10 +1,10 @@
 # AirLink ↔ plyGround apps: the Android contract (v1)
 
-This is what AirLink offers my other apps on Android (Gallery now, Player and File Manager later) and how an app
+This is what AirLink offers my other apps on Android (Sergi now, Player and File Manager later) and how an app
 uses it. I kept it small and explicit on purpose: nothing in it changes how AirLink works with any other app (system
 and third-party galleries, music players, file managers keep exactly today's behaviour).
 
-Package ids: AirLink `com.plyg.airlink`; Gallery `com.plyg.airgallery` (Player and File Manager later).
+Package ids: AirLink `com.plyg.airlink`; Sergi `com.plyg.sergi` (Player and File Manager later).
 
 ## 0. Protection
 
@@ -68,19 +68,19 @@ app can keep its "Send to computer" list current.
 
 AirLink keeps detecting flings itself (one detector, one setting: FlingDetector). Today, with another app on screen,
 ForegroundContent reads that app's screen through the accessibility service. For **plyGround's apps only**
-(`com.plyg.airgallery`, later Player's and File Manager's), AirLink asks the app instead of reading its screen:
+(`com.plyg.sergi`, later Player's and File Manager's), AirLink asks the app instead of reading its screen:
 
-`content://<app package>.airlink/shown` (Gallery: `content://com.plyg.airgallery.airlink/shown`), a provider of
+`content://<app package>.airlink/shown` (Sergi: `content://com.plyg.sergi.airlink/shown`), a provider of
 the app, exported, guarded by the same permission (AirLink holds it as the declaring app). Its rows: what the app
 shows now, one row per item:
 
 | Column | Type | |
 |---|---|---|
-| `uri` | string | a `content://` uri AirLink can read: a MediaStore uri (AirLink has media access), or one of the app's provider (`content://com.plyg.airgallery.airlink/file/<n>`, served by the same provider's `openFile`, for an item not in MediaStore) |
+| `uri` | string | a `content://` uri AirLink can read: a MediaStore uri (AirLink has media access), or one of the app's provider (`content://com.plyg.sergi.airlink/file/<n>`, served by the same provider's `openFile`, for an item not in MediaStore) |
 | `mime` | string | |
 | `name` | string | the file's name |
 
-No rows: nothing to send (AirLink says so, as today). Gallery's rows: the selection if there is one, else the photo or
+No rows: nothing to send (AirLink says so, as today). Sergi's rows: the selection if there is one, else the photo or
 video open in the viewer/player, else nothing (a grid alone sends nothing).
 
 Order in ForegroundContent for a plyGround app: this provider first; if it isn't there (an old app), today's path.
@@ -113,12 +113,12 @@ A send's progress is shown while it runs: in AirLink's notification and in the a
 
 ## 4. Later (not in v1)
 
-A channel between paired devices for apps' own messages (Gallery's AI jobs run on the computer's Gallery). Designed
-with Gallery's desktop version.
+A channel between paired devices for apps' own messages (Sergi's AI jobs run on the computer's Sergi). Designed
+with Sergi's desktop version.
 
 ## Testing it
 
-Gallery's side lands after AirLink ships v1; until then Gallery hides "Send to computer". A quick check of AirLink's
-side without Gallery: `adb shell content query --uri content://com.plyg.airlink.api/status` (from a shell, which
+Sergi's side lands after AirLink ships v1; until then Sergi hides "Send to computer". A quick check of AirLink's
+side without Sergi: `adb shell content query --uri content://com.plyg.airlink.api/status` (from a shell, which
 doesn't hold the permission, it is refused — run it from an app signed with the key, or temporarily from AirLink's
 own debug build).
