@@ -2,6 +2,9 @@
 //! grid (or the favorites', the videos', the trash's) over them; back goes back.
 
 use crate::Res;
+use crate::thumbs::{ThumbState, remember_thumbnail};
+use gallery_index::MediaItem;
+use kompoz::ui::draw::DrawScope;
 use crate::state::Library;
 use crate::ui::albums::AlbumsScreen;
 use crate::ui::filter::Filter;
@@ -67,46 +70,61 @@ pub fn Shell(library: Library, on_open: OnOpen) {
             let back = stack.clone();
             let trashed: Rc<Vec<gallery_index::MediaItem>> =
                 Rc::new(if filter == Filter::Trash { library.items.iter().filter(|i| i.trashed).cloned().collect() } else { Vec::new() });
-            Scaffold(
-                top_bar = move || {
-                    let back = back.clone();
-                    let trashed = trashed.clone();
-                    TopAppBar(
-                        title = || Text(title.clone()),
-                        actions = move || {
-                            if !trashed.is_empty() {
-                                let all = trashed.clone();
-                                TextButton(
-                                    on_click = move || crate::platform::bridge().delete_forever(&all),
-                                    content = || Text(string_resource(Res::string::empty_trash())),
+            // (the album's newest picture blurred as its ground, as the home screen's; the bars clear over it)
+            let newest: Option<MediaItem> = library
+                .items
+                .iter()
+                .filter(|i| (filter == Filter::Trash || !i.trashed) && filter.keeps(i))
+                .max_by_key(|i| i.sort_time_ms())
+                .cloned();
+            let ground = MaterialTheme::color_scheme().background;
+            Box(modifier = Modifier.fill_max_size().background(ground), content = move || {
+                PhotoGround(newest.clone());
+                let (back, trashed, library, album_columns, on_open, title) =
+                    (back.clone(), trashed.clone(), library.clone(), album_columns.clone(), on_open.clone(), title.clone());
+                Scaffold(
+                    container_color = Color::Transparent,
+                    top_bar = move || {
+                        let back = back.clone();
+                        let trashed = trashed.clone();
+                        TopAppBar(
+                            colors = TopAppBarDefaults.top_app_bar_colors(container_color = Color::Transparent, scrolled_container_color = Color::Transparent),
+                            title = move || Text(title.clone()),
+                            actions = move || {
+                                if !trashed.is_empty() {
+                                    let all = trashed.clone();
+                                    TextButton(
+                                        on_click = move || crate::platform::bridge().delete_forever(&all),
+                                        content = || Text(string_resource(Res::string::empty_trash())),
+                                    );
+                                }
+                            },
+                            navigation_icon = move || {
+                                let back = back.clone();
+                                IconButton(
+                                    on_click = move || {
+                                        let mut s = back.get();
+                                        s.pop();
+                                        back.set(s);
+                                    },
+                                    content = || {
+                                        VectorIcon(
+                                            Icons::AutoMirrored::Filled::ArrowBack(),
+                                            Some(string_resource(Res::string::back())),
+                                        )
+                                    },
                                 );
-                            }
-                        },
-                        navigation_icon = move || {
-                            let back = back.clone();
-                            IconButton(
-                                on_click = move || {
-                                    let mut s = back.get();
-                                    s.pop();
-                                    back.set(s);
-                                },
-                                content = || {
-                                    VectorIcon(
-                                        Icons::AutoMirrored::Filled::ArrowBack(),
-                                        Some(string_resource(Res::string::back())),
-                                    )
-                                },
-                            );
-                        },
-                    );
-                },
-                content = move |padding: PaddingValues| {
-                    Box(
-                        modifier = Modifier.padding_values(padding),
-                        content = || FilteredGrid(library.clone(), filter, album_columns.clone(), on_open.clone()),
-                    );
-                },
-            );
+                            },
+                        );
+                    },
+                    content = move |padding: PaddingValues| {
+                        Box(
+                            modifier = Modifier.padding_values(padding),
+                            content = || FilteredGrid(library.clone(), filter, album_columns.clone(), on_open.clone()),
+                        );
+                    },
+                );
+            });
         }
         _ => {
             let open_album: Rc<dyn Fn(Filter, String)> = {
@@ -142,9 +160,14 @@ pub fn Shell(library: Library, on_open: OnOpen) {
             });
             let tab_bar = tab.clone();
             let selecting = remember(|| mutable_state_of(false));
+            let newest: Option<MediaItem> =
+                library.items.iter().filter(|i| !i.trashed && now.filter().unwrap_or(Filter::All).keeps(i)).max_by_key(|i| i.sort_time_ms()).cloned();
             Box(
-                modifier = Modifier.fill_max_size().background(MaterialTheme::color_scheme().background),
+                modifier = Modifier.fill_max_size().draw_behind(glow(&MaterialTheme::color_scheme())),
                 content = move || {
+                    // the newest picture of the tab, blurred to its colours, as the ground (the theme's glows
+                    // without one)
+                    PhotoGround(newest.clone());
                     if let Some(filter) = now.filter() {
                         // (each tab's grid its own: its place, its selection)
                         key(&format!("{now:?}"), || FilteredGrid(
@@ -263,6 +286,104 @@ fn GridHeader(tab: Tab, counts: (usize, usize)) {
     );
 }
 
+/// The home screen's ground: the theme's background with soft glows of its colours spread over it (as frosted glass
+/// over coloured lights), so the header, the gaps and the glass bars have something to show through.
+fn glow(colors: &ColorScheme) -> impl Fn(&mut DrawScope<'_>) + 'static {
+    let base = colors.background;
+    // (where each glow sits, as fractions of the screen, how far it reaches, its colour and strength)
+    let lights = [
+        (0.70, 0.12, 0.55, colors.primary, 0.75),
+        (0.05, 0.05, 0.45, colors.tertiary, 0.70),
+        (0.20, 0.60, 0.55, colors.secondary, 0.55),
+        (0.95, 0.90, 0.50, colors.tertiary_container, 0.60),
+    ];
+    move |s: &mut DrawScope<'_>| {
+        s.draw_rect(base);
+        let size = s.size();
+        let reach = size.width.max(size.height);
+        for (x, y, r, color, strength) in lights {
+            let center = Offset::new(size.width * x, size.height * y);
+            let brush = Brush::radial_gradient_stops(
+                &[(0.0, named_args!(color.copy(alpha = strength))), (0.45, named_args!(color.copy(alpha = strength * 0.45))), (1.0, named_args!(color.copy(alpha = 0.0)))],
+                center,
+                reach * r,
+                TileMode::Clamp,
+            );
+            named_args!(s.draw_rect(brush, size = size));
+        }
+    }
+}
+
+/// A picture's colours as the screen's ground: its small thumbnail stretched over it and blurred until only its
+/// colours are left, under a veil of the theme's background so the texts over it stay readable. A picture that is
+/// mostly white (paper, snow, a bright sky) would leave a washed-out ground, so it gives way to our own: a warm glow.
+#[kompozable]
+fn PhotoGround(item: Option<MediaItem>) {
+    let Some(item) = item else { return };
+    let colors = MaterialTheme::color_scheme();
+    let veil = colors.background;
+    let thumb = remember_thumbnail(item, 128);
+    let ThumbState::Ready(path) = thumb else { return };
+    let pale = remember_keyed(path.clone(), || too_light(&path));
+    if pale {
+        let dark = colors.background.luminance() < 0.5;
+        Box(modifier = Modifier.fill_max_size().draw_behind(warm_glow(dark)));
+        return;
+    }
+    Box(
+        modifier = Modifier.fill_max_size(),
+        content = move || {
+            AsyncImage(
+                path.to_string_lossy().to_string(),
+                None,
+                modifier = Modifier.fill_max_size().blur(90.dp(), edge_treatment = BlurredEdgeTreatment::Rectangle),
+                content_scale = ContentScale::Crop,
+            );
+            Box(modifier = Modifier.fill_max_size().background(veil.copy(alpha = 0.45)));
+        },
+    );
+}
+
+/// Whether a picture is mostly white and pale tones: bright on average, or more than half of it near white.
+fn too_light(path: &std::path::Path) -> bool {
+    let Ok(img) = ::image::open(path) else { return false };
+    let img = img.thumbnail(48, 48).to_rgb8();
+    let n = (img.width() * img.height()).max(1) as f32;
+    let (mut sum, mut white) = (0.0, 0.0);
+    for p in img.pixels() {
+        let l = (0.2126 * p[0] as f32 + 0.7152 * p[1] as f32 + 0.0722 * p[2] as f32) / 255.0;
+        sum += l;
+        if l > 0.85 {
+            white += 1.0;
+        }
+    }
+    sum / n > 0.72 || white / n > 0.5
+}
+
+/// Our own ground: a deep warm brown with a golden glow right of the middle and a fainter one low on the left (on a
+/// light theme, cream with the same gold).
+fn warm_glow(dark: bool) -> impl Fn(&mut DrawScope<'_>) + 'static {
+    let (base, gold, ember) = if dark {
+        (Color::from_argb(0xFF2A1C0E), Color::from_argb(0xFF7A5A1C), Color::from_argb(0xFF4E3614))
+    } else {
+        (Color::from_argb(0xFFF6EEDF), Color::from_argb(0xFFE8C772), Color::from_argb(0xFFEFD9A8))
+    };
+    move |s: &mut DrawScope<'_>| {
+        s.draw_rect(base);
+        let size = s.size();
+        let reach = size.width.max(size.height);
+        for (x, y, r, color) in [(0.62, 0.36, 0.55, gold), (0.05, 0.80, 0.45, ember)] {
+            let brush = Brush::radial_gradient_stops(
+                &[(0.0, color), (0.5, named_args!(color.copy(alpha = 0.45))), (1.0, named_args!(color.copy(alpha = 0.0)))],
+                Offset::new(size.width * x, size.height * y),
+                reach * r,
+                TileMode::Clamp,
+            );
+            named_args!(s.draw_rect(brush, size = size));
+        }
+    }
+}
+
 /// The frosted band over the home screen's top (the status bar and the buttons): what passes under it is blurred,
 /// progressively less towards its bottom, under a veil of the theme's surface that fades out the same way.
 #[kompozable]
@@ -271,10 +392,20 @@ fn TopFrost() {
     Box(
         modifier = Modifier
             .fill_max_width()
-            .blur_spec(BlurRadiusSpec::vertical_gradient(28.dp(), 0.dp()), blur_type = BlurType::Morph)
-            .background_brush_with(Brush::vertical_gradient(&[surface.copy(alpha = 0.85), surface.copy(alpha = 0.5), surface.copy(alpha = 0.0)], 0.0, f32::INFINITY, TileMode::Clamp), RectangleShape, 1.0)
+            .blur_spec(
+                // (strong behind the buttons, then easing out over a soft fringe below them: no line where it ends)
+                BlurRadiusSpec::vertical_gradient_stops(&[
+                    BlurStop::new(0.0, 28.dp()),
+                    BlurStop::new(0.45, 20.dp()),
+                    BlurStop::new(0.65, 10.dp()),
+                    BlurStop::new(0.82, 3.dp()),
+                    BlurStop::new(1.0, 0.dp()),
+                ]),
+                blur_type = BlurType::Morph,
+            )
+            .background_brush_with(Brush::vertical_gradient(&[0.85, 0.7, 0.5, 0.3, 0.14, 0.05, 0.0].map(|a| surface.copy(alpha = a)), 0.0, f32::INFINITY, TileMode::Clamp), RectangleShape, 1.0)
             .window_insets_padding(WindowInsets::status_bars())
-            .height(72.dp()),
+            .height(88.dp()), // (the buttons' bottom at 56 dp: 8 dp over them, 48 dp of them; then the fringe)
     );
 }
 
