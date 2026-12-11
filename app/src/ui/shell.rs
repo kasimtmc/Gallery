@@ -319,14 +319,19 @@ fn glow(colors: &ColorScheme) -> impl Fn(&mut DrawScope<'_>) + 'static {
 /// mostly white (paper, snow, a bright sky) would leave a washed-out ground, so it gives way to our own: a warm glow.
 #[kompozable]
 fn PhotoGround(item: Option<MediaItem>) {
-    let Some(item) = item else { return };
     let colors = MaterialTheme::color_scheme();
+    let dark = colors.background.luminance() < 0.5;
+    // (the picture's colours switched off in the settings: always our own)
+    if !crate::settings::get().photo_ground {
+        Box(modifier = Modifier.fill_max_size().draw_behind(warm_glow(dark)));
+        return;
+    }
+    let Some(item) = item else { return };
     let veil = colors.background;
     let thumb = remember_thumbnail(item, 128);
     let ThumbState::Ready(path) = thumb else { return };
     let pale = remember_keyed(path.clone(), || too_light(&path));
     if pale {
-        let dark = colors.background.luminance() < 0.5;
         Box(modifier = Modifier.fill_max_size().draw_behind(warm_glow(dark)));
         return;
     }
@@ -360,21 +365,42 @@ fn too_light(path: &std::path::Path) -> bool {
     sum / n > 0.72 || white / n > 0.5
 }
 
-/// Our own ground: a deep warm brown with a golden glow right of the middle and a fainter one low on the left (on a
-/// light theme, cream with the same gold).
+/// Our own ground: on a dark theme near black with faint smoky clouds of gold along its edges, the middle dark;
+/// on a light theme its day version, warm ivory with a soft honey glow and a peach one, light enough for dark text.
 fn warm_glow(dark: bool) -> impl Fn(&mut DrawScope<'_>) + 'static {
-    let (base, gold, ember) = if dark {
-        (Color::from_argb(0xFF2A1C0E), Color::from_argb(0xFF7A5A1C), Color::from_argb(0xFF4E3614))
+    let c = Color::from_argb;
+    // (each patch: its centre across and down, its reach as a share of the longer side, its colour, how strongly)
+    let (base, patches): (Color, Vec<(f32, f32, f32, Color, f32)>) = if dark {
+        (
+            c(0xFF040303),
+            vec![
+                // (smoky clouds along the edges, each of two overlapping glows so it isn't round; the middle dark)
+                (0.95, 0.02, 0.30, c(0xFF7E5C28), 0.45),
+                (0.75, 0.10, 0.18, c(0xFF6E5022), 0.35),
+                (0.00, 0.12, 0.22, c(0xFF5A4019), 0.40),
+                (0.12, 0.22, 0.12, c(0xFF6E5022), 0.30),
+                (1.02, 0.52, 0.20, c(0xFF5A4019), 0.40),
+                (0.90, 0.60, 0.12, c(0xFF6E5022), 0.25),
+                (0.02, 0.66, 0.24, c(0xFF6E5022), 0.40),
+                (0.18, 0.74, 0.14, c(0xFF5A4019), 0.30),
+                (0.60, 1.00, 0.22, c(0xFF5A4019), 0.35),
+                (0.95, 0.95, 0.16, c(0xFF6E5022), 0.30),
+            ],
+        )
     } else {
-        (Color::from_argb(0xFFF6EEDF), Color::from_argb(0xFFE8C772), Color::from_argb(0xFFEFD9A8))
+        (c(0xFFFBF5EA), vec![(0.62, 0.36, 0.55, c(0xFFF1D58E), 1.0), (0.05, 0.80, 0.45, c(0xFFF5CDB0), 1.0)])
     };
     move |s: &mut DrawScope<'_>| {
         s.draw_rect(base);
         let size = s.size();
         let reach = size.width.max(size.height);
-        for (x, y, r, color) in [(0.62, 0.36, 0.55, gold), (0.05, 0.80, 0.45, ember)] {
+        for (x, y, r, color, k) in patches.iter().copied() {
             let brush = Brush::radial_gradient_stops(
-                &[(0.0, color), (0.5, named_args!(color.copy(alpha = 0.45))), (1.0, named_args!(color.copy(alpha = 0.0)))],
+                &[
+                    (0.0, named_args!(color.copy(alpha = k))),
+                    (0.5, named_args!(color.copy(alpha = 0.45 * k))),
+                    (1.0, named_args!(color.copy(alpha = 0.0))),
+                ],
                 Offset::new(size.width * x, size.height * y),
                 reach * r,
                 TileMode::Clamp,

@@ -398,6 +398,8 @@
     <string name="settings_features">Özellikler</string>
     <string name="settings_columns">Sütunlar</string>
     <string name="settings_columns_info">Izgaraların açılıştaki hali; iki parmakla değiştirirsen uygulama kapanana kadar geçerli olur</string>
+    <string name="settings_photo_ground">Fotoğraftan arkaplan rengi</string>
+    <string name="settings_photo_ground_info">Ana ekran ve albümler en yeni fotoğrafın renklerini alır; kapalıyken Sergi'nin kendi sıcak arkaplanı</string>
     <string name="settings_blur_recents">Son uygulamalarda bulanık</string>
     <string name="settings_blur_recents_info">Uygulamalar arasında geçerken Sergi'nin içi görünmez</string>
     <string name="settings_memories">Anılar</string>

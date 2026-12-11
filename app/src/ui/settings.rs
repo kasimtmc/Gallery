@@ -93,6 +93,12 @@ fn MainPage(page: MutableState<Page>) {
         Rc::new(|v| settings::change(|s| s.system_colors = v)),
     );
     Toggle(
+        string_resource(Res::string::settings_photo_ground()),
+        string_resource(Res::string::settings_photo_ground_info()),
+        s.photo_ground,
+        Rc::new(|v| settings::change(|s| s.photo_ground = v)),
+    );
+    Toggle(
         string_resource(Res::string::settings_blur_recents()),
         string_resource(Res::string::settings_blur_recents_info()),
         s.blur_recents,

@@ -46,6 +46,8 @@ pub struct Settings {
     pub system_colors: bool,
     /// The app's picture among the recent apps blurred.
     pub blur_recents: bool,
+    /// The home screen and the albums stand on their newest picture's colours, else on our own warm glow.
+    pub photo_ground: bool,
     /// The grids' columns as the app opens (a pinch changes them until it closes).
     pub columns: u32,
     /// Memories on the albums' screen.
@@ -78,6 +80,7 @@ impl Default for Settings {
             theme: Theme::Auto,
             system_colors: true,
             blur_recents: true,
+            photo_ground: true,
             columns: 4,
             memories: true,
             hidden: Vec::new(),
@@ -115,6 +118,7 @@ impl Settings {
                 }
                 "system_colors" => s.system_colors = v != "0",
                 "blur_recents" => s.blur_recents = v != "0",
+                "photo_ground" => s.photo_ground = v != "0",
                 "columns" => s.columns = one_of(v, &gallery_index::COLUMN_STEPS, s.columns),
                 "memories" => s.memories = v != "0",
                 "hidden" => s.hidden = v.split(',').filter_map(|b| b.parse().ok()).collect(),
@@ -156,6 +160,7 @@ impl Settings {
             ("theme", theme.to_string()),
             ("system_colors", (self.system_colors as u8).to_string()),
             ("blur_recents", (self.blur_recents as u8).to_string()),
+            ("photo_ground", (self.photo_ground as u8).to_string()),
             ("columns", self.columns.to_string()),
             ("memories", (self.memories as u8).to_string()),
             ("hidden", hidden.join(",")),
@@ -213,6 +218,7 @@ mod tests {
     fn kept_and_read_back() {
         let s = Settings {
             blur_recents: false,
+            photo_ground: false,
             theme: Theme::Dark,
             system_colors: false,
             columns: 6,

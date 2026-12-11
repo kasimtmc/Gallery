@@ -399,6 +399,8 @@
     <string name="settings_features">Features</string>
     <string name="settings_columns">Columns</string>
     <string name="settings_columns_info">How the grids open; a pinch changes them until the app closes</string>
+    <string name="settings_photo_ground">Background colour from photos</string>
+    <string name="settings_photo_ground_info">The home screen and albums take their newest photo's colours; off, Sergi's own warm background</string>
     <string name="settings_blur_recents">Blurred among recent apps</string>
     <string name="settings_blur_recents_info">What Sergi shows can't be seen while switching apps</string>
     <string name="settings_memories">Memories</string>
