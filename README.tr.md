@@ -1,6 +1,6 @@
 # Sergi
 
-Rust ile [KompozR](https://github.com/kasimtmc/KompozR) üzerinde yazılmış bir fotoğraf ve video galerisi (KompozR:
+Rust ile [KompozR](https://github.com/kasimtmc/KompozR) üzerinde **𐰖𐰆𐰺𐱃 / Yurt** projesi için yazılmış bir fotoğraf ve video galerisi (KompozR:
 Jetpack Compose'un çalışma zamanını ve Material 3'ü Rust'a getiren, kendi platform katmanları ve GPU çizicisi olan
 çok platformlu bir uygulama platformu). Önce Android; Linux ve Windows arkasından gelecek. Neredeyse her videoyu oynatır,
 fotoğrafları cihazda çalışan araçlarla düzenler ve [AirLink](https://github.com/kasimtmc/AirLink) ile birlikte çalışır.
