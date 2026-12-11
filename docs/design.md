@@ -131,8 +131,9 @@ EditStack ──render()──▶ RgbaImage ──KompozR draws over it──▶
   everything, on the home screen and in albums, is the newest picture of what is shown, blurred until only its colours
   are left, under a veil of the theme; a mostly white picture would wash it out, so it gives way to our own warm
   golden glow, and without pictures the theme's colours glow instead. A switch in the settings ("Background colour
-  from photos") turns the picture's colours off for good: then it is always our own ground, near black with faint
-  smoky clouds of gold along its edges on a dark theme, warm ivory with a honey glow on a light one. The viewer's top and bottom bars are lightly
+  from photos") turns the picture's colours off for good: then it is always our own ground: a photo of ours, small and
+  blurred so only its colours are left (`kompozResources/drawable/ground_*.jpg`), a dandelion's seeds on black on a
+  dark theme, seed heads in autumn on a light one. The viewer's top and bottom bars are lightly
   frosted too.
 - **Selection:** a long press starts it, a drag after it selects the run under the finger. The bar shares,
   favourites, trashes, restores, sends with AirLink and makes a collage (2–9 photos).
